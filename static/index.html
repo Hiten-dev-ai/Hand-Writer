@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Handwritten Assignment Studio</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Inter:wght@400;500;600;700&family=Kalam:wght@400;700&family=Patrick+Hand&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="top-nav">
+            <div class="logo-area">
+                <div class="logo-icon">✍️</div>
+                <div class="logo-text">
+                    <h1>AI Handwritten Assignment Studio</h1>
+                    <span class="subtitle">Generate & Print Realistic Handwritten School & College Assignments</span>
+                </div>
+            </div>
+            <div class="nav-actions">
+                <button id="btn-export-pdf" class="btn btn-primary" title="Export 300 DPI multi-page PDF">
+                    <span class="btn-icon">📄</span> Download Printable PDF
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Workspace -->
+        <main class="workspace">
+            <!-- Left Panel: Content & AI Editor -->
+            <section class="panel editor-panel">
+                <div class="tabs-header">
+                    <button class="tab-btn active" data-tab="ai-tab">✨ AI Writer</button>
+                    <button class="tab-btn" data-tab="editor-tab">📝 Assignment Text</button>
+                    <button class="tab-btn" data-tab="settings-tab">⚙️ Handwriting & Paper</button>
+                </div>
+
+                <!-- Tab 1: AI Generator -->
+                <div id="ai-tab" class="tab-content active">
+                    <div class="card-prompt">
+                        <label class="form-label" for="ai-subject">Subject / Course</label>
+                        <input type="text" id="ai-subject" class="input-text" placeholder="e.g. Physics, Computer Science, Biology, History" value="Physics">
+
+                        <label class="form-label" for="ai-prompt">Assignment Topic or Questions</label>
+                        <textarea id="ai-prompt" class="input-textarea" rows="4" placeholder="Enter assignment topic, essay prompt, or paste your homework questions here... (e.g. 'Explain the working of AC generator with diagram labels and mathematical derivation')"></textarea>
+
+                        <div class="ai-button-row">
+                            <button id="btn-generate-ai" class="btn btn-magic">
+                                <span class="spinner" id="ai-spinner"></span>
+                                <span id="ai-btn-text">✨ Generate Assignment with AI</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="quick-samples">
+                        <span class="quick-label">Or load instant sample:</span>
+                        <div class="sample-pills">
+                            <button class="pill" onclick="loadSample('physics')">⚡ Physics (Ohm & Induction)</button>
+                            <button class="pill" onclick="loadSample('cs')">💻 CS (OOP Principles)</button>
+                            <button class="pill" onclick="loadSample('bio')">🌿 Biology (Photosynthesis)</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab 2: Raw Text Editor -->
+                <div id="editor-tab" class="tab-content">
+                    <div class="editor-toolbar">
+                        <span class="helper-text">Supports <code># Title</code>, <code>Q.1)</code>, <code>* Bullet</code>, <code>~~strike~~</code></span>
+                    </div>
+                    <textarea id="assignment-text" class="input-editor" placeholder="Write or paste your assignment text here..."></textarea>
+                </div>
+
+                <!-- Tab 3: Detailed Settings -->
+                <div id="settings-tab" class="tab-content">
+                    <div class="settings-grid">
+                        <!-- Handwriting Font -->
+                        <div class="setting-item">
+                            <label class="form-label">Handwriting Font Style</label>
+                            <select id="font-select" class="input-select">
+                                <option value="kalam" selected>Kalam (Natural Student Ballpoint)</option>
+                                <option value="ink_free">Ink Free (Neat Everyday School Hand)</option>
+                                <option value="caveat">Caveat (Modern Casual Script)</option>
+                                <option value="patrick_hand">Patrick Hand (Clean Notebook Notes)</option>
+                                <option value="segoe_print">Segoe Print (Clear Print Style)</option>
+                                <option value="segoe_script">Segoe Script (Cursive Flow)</option>
+                                <option value="lucida">Lucida Handwriting (Formal Cursive)</option>
+                            </select>
+                        </div>
+
+                        <!-- Paper Style -->
+                        <div class="setting-item">
+                            <label class="form-label">Paper Type</label>
+                            <select id="paper-select" class="input-select">
+                                <option value="ruled_margin">College Ruled (Red Margin + Header)</option>
+                                <option value="ruled_plain">Simple Ruled (Lines only)</option>
+                                <option value="grid">Math / Graph Grid</option>
+                                <option value="blank" selected>Plain White A4</option>
+                                <option value="transparent_notebook">Print on Actual Ruled Paper (Ink Only)</option>
+                            </select>
+                        </div>
+
+                        <!-- Pen Ink Color -->
+                        <div class="setting-item">
+                            <label class="form-label">Pen Ink Color</label>
+                            <select id="ink-select" class="input-select">
+                                <option value="royal_blue">Royal Blue Ballpoint Pen</option>
+                                <option value="gel_navy">Dark Navy Gel Pen</option>
+                                <option value="classic_black" selected>Classic Black Ballpoint Pen</option>
+                                <option value="blue_black">Fountain Pen Blue-Black</option>
+                            </select>
+                        </div>
+
+                        <!-- Dual Ink / Heading Mode -->
+                        <div class="setting-item">
+                            <label class="form-label">Heading & Question Pen</label>
+                            <select id="heading-ink-select" class="input-select">
+                                <option value="auto_black">Dual Pen: Black Headings + Body Ink</option>
+                                <option value="same" selected>Single Pen: Uniform Ink Throughout</option>
+                            </select>
+                        </div>
+
+                        <!-- Realism Jitter -->
+                        <div class="setting-item full-width">
+                            <div class="slider-header">
+                                <label class="form-label">Natural Human Jitter & Realism</label>
+                                <span id="jitter-val" class="slider-badge">1.0 (Natural)</span>
+                            </div>
+                            <input type="range" id="jitter-slider" min="0.0" max="2.0" step="0.2" value="1.0" class="input-range">
+                            <div class="slider-labels">
+                                <span>0.0 (Robotic Neat)</span>
+                                <span>1.0 (Natural Student Hand)</span>
+                                <span>2.0 (Casual / Organic)</span>
+                            </div>
+                        </div>
+
+                        <!-- Header Box Text -->
+                        <div class="setting-item">
+                            <label class="form-label">Date (Top Right Box)</label>
+                            <input type="text" id="hdr-date" class="input-text" placeholder="e.g. 07/10/2026">
+                        </div>
+
+                        <div class="setting-item">
+                            <label class="form-label">Subject Header</label>
+                            <input type="text" id="hdr-subject" class="input-text" placeholder="e.g. Physics - Magnetism">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Update Preview Button -->
+                <div class="panel-footer">
+                    <button id="btn-render-preview" class="btn btn-secondary">
+                        🔄 Refresh Handwritten Preview
+                    </button>
+                </div>
+            </section>
+
+            <!-- Right Panel: Live Notebook Preview -->
+            <section class="panel preview-panel">
+                <div class="preview-header">
+                    <div class="page-controls">
+                        <button id="btn-prev-page" class="btn btn-sm" disabled>◀ Prev</button>
+                        <span id="page-counter" class="page-label">Page 1 of 1</span>
+                        <button id="btn-next-page" class="btn btn-sm" disabled>Next ▶</button>
+                    </div>
+
+                    <div class="preview-actions">
+                        <button id="btn-print" class="btn btn-sm btn-ghost" title="Print document">🖨️ Print</button>
+                        <a id="download-current-png" class="btn btn-sm btn-ghost" download="assignment_page.png">⬇️ Save Page PNG</a>
+                    </div>
+                </div>
+
+                <div class="preview-canvas-wrapper" id="preview-wrapper">
+                    <div id="loading-overlay" class="loading-overlay">
+                        <div class="loader-spinner"></div>
+                        <span>Rendering Realistic Handwriting...</span>
+                    </div>
+                    <img id="preview-img" class="notebook-sheet" alt="Handwritten Notebook Preview" src="" />
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

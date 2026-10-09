@@ -1,0 +1,17 @@
+# User input documents and generated PDFs/previews
+/Input/*
+!/Input/.gitkeep
+/Output/*
+!/Output/.gitkeep
+
+# Python runtime files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local configuration and logs
+.env
+.env.*
+!.env.example
+*.log
