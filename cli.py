@@ -26,10 +26,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output PDF path; single inputs default to Output/<input-name>.pdf",
     )
     parser.add_argument(
-        "--font", "-f", type=str, default="dawning", choices=list(FONT_MAP.keys()),
-        help="Handwriting font style (default: dawning)",
+        "--font", "-f", type=str, default="reenie", choices=list(FONT_MAP.keys()),
+        help="Handwriting font style (default: reenie)",
     )
-    parser.add_argument("--font-size", type=int, default=112, help="Handwriting size (default: 112 pt); line spacing scales with it")
+    parser.add_argument("--font-size", type=int, default=115, help="Handwriting size (default: 115 pt); line spacing scales with it")
     parser.add_argument(
         "--paper", "-p", type=str, default="top_left_guides",
         choices=["ruled_margin", "ruled_plain", "grid", "blank", "top_left_guides", "double_border", "transparent_notebook"],
@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--heading-ink", type=str, default="same", choices=["auto_black", "same"],
         help="Heading ink mode (default: same as body)",
     )
-    parser.add_argument("--jitter", type=float, default=2.2, help="Line-to-line variation (0.0 to 4.0; default: 2.2)")
+    parser.add_argument("--jitter", type=float, default=2.5, help="Line-to-line variation (0.0 to 4.0; default: 2.5)")
     parser.add_argument(
         "--date", type=str, default=datetime.today().strftime("%d|%m|%y"),
         help="Date text for paper styles that include a header",

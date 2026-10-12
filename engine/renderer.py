@@ -1,10 +1,12 @@
 """Render large handwritten text with natural line-to-line variation."""
 
+import math
 import os
 import random
 import re
 import unicodedata
 from typing import List, Dict, Tuple, Optional
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 # Base font lookup mapping
@@ -35,12 +37,12 @@ INK_PRESETS = {
 class HandwritingRenderer:
     def __init__(
         self,
-        font_key: str = "dawning",
+        font_key: str = "reenie",
         paper_style: str = "top_left_guides",
         ink_style: str = "classic_black",
         heading_ink: str = "same",
-        font_size: int = 112,
-        jitter_level: float = 2.2,
+        font_size: int = 115,
+        jitter_level: float = 2.5,
         dpi: int = 300,
         date_text: str = "",
         subject_text: str = "",
@@ -48,16 +50,15 @@ class HandwritingRenderer:
         student_id: str = "",
         student_class: str = "",
     ):
-        self.font_key = font_key if font_key in FONT_MAP else "dawning"
-        self.font_path = FONT_MAP.get(self.font_key, FONT_MAP["dawning"])
+        self.font_key = font_key if font_key in FONT_MAP else "reenie"
+        self.font_path = FONT_MAP.get(self.font_key, FONT_MAP["reenie"])
         self.paper_style = paper_style
         self.has_top_left_guides = paper_style in {"top_left_guides", "double_border"}
         self.left_guide_x = 240
         self.top_guide_y = 260
         self.ink_style = ink_style
         self.heading_ink = heading_ink
-        # Dawning's em normalized to full natural size
-        self.font_size = round(font_size * 0.98) if self.font_key == "dawning" else font_size
+        self.font_size = font_size
         self.jitter_level = max(0.0, min(4.0, float(jitter_level)))
         self.dpi = dpi
         self.date_text = date_text
@@ -114,6 +115,8 @@ class HandwritingRenderer:
 
     def _number_font(self, size: int) -> ImageFont.FreeTypeFont:
         """Use clear, regular handwritten numerals at the requested text size."""
+        if self._is_reenie():
+            return self._font_at(FONT_MAP["reenie"], size)
         if size not in self._number_fonts:
             self._number_fonts[size] = self._font_at(FONT_MAP["ink_free"], size)
         return self._number_fonts[size]
@@ -133,6 +136,14 @@ class HandwritingRenderer:
             font,
         )
 
+    def _font_for_char(self, char: str, font: ImageFont.FreeTypeFont) -> ImageFont.FreeTypeFont:
+        if self._font_supports_character(font, char):
+            return font
+        for candidate in self._font_candidates(font):
+            if self._font_supports_character(candidate, char):
+                return candidate
+        return font
+
     def _font_candidates(self, font: ImageFont.FreeTypeFont) -> List[ImageFont.FreeTypeFont]:
         cache_key = (self._font_path_key(font.path), font.size)
         if cache_key in self._font_candidates_cache:
@@ -145,7 +156,7 @@ class HandwritingRenderer:
         if os.name == "nt":
             windows_fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
             paths.extend(os.path.join(windows_fonts, name) for name in (
-                "seguisym.ttf", "symbol.ttf", "arial.ttf", "Nirmala.ttc", "Nirmala.ttf",
+                "seguisym.ttf", "cambria.ttc", "symbol.ttf", "arial.ttf", "Nirmala.ttc", "Nirmala.ttf",
                 "mangal.ttf", "msyh.ttc", "simhei.ttf", "meiryo.ttc", "malgun.ttf",
                 "gulim.ttc", "mingliu.ttc", "batang.ttc", "LeelawUI.ttf", "tahoma.ttf",
                 "YuGothM.ttc", "arabtype.ttf",
@@ -316,8 +327,15 @@ class HandwritingRenderer:
             }
         return self._line_styles[key]
 
-    def _is_dawning(self, font: ImageFont.FreeTypeFont) -> bool:
+    def _is_dawning(self, font: Optional[ImageFont.FreeTypeFont] = None) -> bool:
+        if font is None:
+            return self.font_key == "dawning"
         return self.font_key == "dawning" and self._font_path_key(font.path) == self._font_path_key(self.font_path)
+
+    def _is_reenie(self, font: Optional[ImageFont.FreeTypeFont] = None) -> bool:
+        if font is None:
+            return self.font_key == "reenie"
+        return self.font_key == "reenie" and self._font_path_key(font.path) == self._font_path_key(self.font_path)
 
     def _should_use_print_word(self, word: str) -> bool:
         """Determines if a word should switch to quick print ('less cursive sometimes')."""
@@ -375,6 +393,18 @@ class HandwritingRenderer:
                 ascent = max(ascent, -f.getbbox(seg, anchor="ls")[1])
             return (pad + ascent) * scale_factor
 
+        if self._is_reenie(font):
+            pad = 24
+            ascent = 0
+            for c in word:
+                f = self._font_for_char(c, font)
+                b = f.getbbox(c, anchor="ls")
+                if b:
+                    ascent = max(ascent, -b[1])
+            if ascent <= 0:
+                ascent = int(font.size * 0.72)
+            return (pad + ascent) * scale_factor
+
         font = self._font_for_text(word, font)
         bbox = self._text_bbox(word, font)
         ascent = self._text_ascent(word, font)
@@ -396,12 +426,11 @@ class HandwritingRenderer:
                 draw.line([(self.left_guide_x, 0), (self.left_guide_x, self.height)], fill=(0, 0, 0), width=2)
                 draw.line([(0, self.top_guide_y), (self.width, self.top_guide_y)], fill=(0, 0, 0), width=2)
                 if page_num == 1:
-                    header_font = ImageFont.truetype(
-                        self.font_path, max(1, round(self.font_small.size * 1.15))
-                    )
+                    header_size = max(1, round(self.font_size * 0.52))
+                    header_font = ImageFont.truetype(self.font_path, header_size)
                     header_ink = self._get_ink_rgb("body")
                     if self.date_text:
-                        date_size = max(1, round(self.font_size * 0.62))
+                        date_size = max(1, round(self.font_size * 0.52))
                         date_font = self._font_for_text(self.date_text, self._number_font(date_size))
                         date_bounds = self._text_bbox(self.date_text, date_font)
                         max_date_width = self.left_guide_x - 40
@@ -413,13 +442,15 @@ class HandwritingRenderer:
                         date_x = (self.left_guide_x - date_width) / 2 - date_bounds[0]
                         self._draw_text_with_fallback(
                             draw, self.date_text, date_font, header_ink,
-                            (round(date_x), self.top_guide_y - 14 - date_bounds[3]), date_bounds,
+                            (round(date_x), self.top_guide_y - 20 - date_bounds[3]), date_bounds,
                         )
                     header_entries = []
                     for line in (self.student_name, self.student_class, self.student_id):
                         if not line:
                             continue
-                        if line == self.student_class:
+                        if self._is_reenie():
+                            line_font = header_font
+                        elif line == self.student_class:
                             line_font = ImageFont.truetype(
                                 FONT_MAP["ink_free"], max(1, round(header_font.size * 0.85))
                             )
@@ -432,9 +463,9 @@ class HandwritingRenderer:
 
                     header_width = max((bounds[2] - bounds[0] for _, _, bounds in header_entries), default=0)
                     header_left = self.width - 120 - header_width
-                    row_spacing = 52
+                    row_spacing = max(68, round(header_font.size * 1.25))
                     total_header_h = len(header_entries) * row_spacing
-                    visible_top = max(40, (self.top_guide_y - total_header_h) // 2)
+                    visible_top = max(25, (self.top_guide_y - total_header_h) // 2)
                     for line, line_font, bounds in header_entries:
                         x = header_left - bounds[0]
                         self._draw_text_with_fallback(
@@ -518,6 +549,175 @@ class HandwritingRenderer:
 
         return paper
 
+    def _synthesize_word_reenie(
+        self,
+        word: str,
+        font: ImageFont.FreeTypeFont,
+        ink_color: Tuple[int, int, int],
+        is_strikethrough: bool = False,
+        scale_factor: float = 1.0,
+        slant: float = 0.0,
+        word_shape_scale: Tuple[float, float] = (1.0, 1.0),
+        rotation: float = 0.0,
+    ) -> Image.Image:
+        """
+        Synthesize organic, living student handwriting character-by-character:
+        - Per-character elastic contour tremor (neuromuscular hand dynamics)
+        - Per-character micro-rotation and aspect ratio fluctuation
+        - Per-character baseline drift (natural human baseline wobble)
+        - Ballpoint pen pressure variations and ink depth
+        - Seamless glyph fallback for math and syntax symbols
+        """
+        f_bad = self._font_at(FONT_MAP["bad_script"], font.size)
+        f_ink = self._font_at(FONT_MAP["ink_free"], font.size)
+
+        pad = 24
+        jitter_mult = self.jitter_level / 2.2
+
+        if ink_color in ((0, 0, 0), (10, 10, 10)):
+            base_r = random.randint(12, 22)
+            base_g = random.randint(12, 22)
+            base_b = random.randint(14, 26)
+        else:
+            base_r, base_g, base_b = ink_color
+
+        char_list = list(word)
+        ascent = 0
+        descent = 0
+
+        for c in char_list:
+            f = self._font_for_char(c, font)
+            b = f.getbbox(c, anchor="ls")
+            if b:
+                ascent = max(ascent, -b[1])
+                descent = max(descent, max(0, b[3]))
+
+        if ascent <= 0:
+            ascent = int(font.size * 0.72)
+        if descent <= 0:
+            descent = int(font.size * 0.28)
+
+        base_y = pad + ascent
+
+        char_data = []
+        for c in char_list:
+            f = self._font_for_char(c, font)
+            b = f.getbbox(c, anchor="ls")
+            if not b:
+                adv = int(f.getlength(c)) or 16
+                char_data.append((None, adv, 0, 0))
+                continue
+
+            gw = max(1, b[2] - b[0] + pad * 2)
+            gh = max(1, b[3] - b[1] + pad * 2)
+            patch_base_x = pad - b[0]
+            patch_base_y = pad - b[1]
+
+            raw_im = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(raw_im)
+            draw.text((patch_base_x, patch_base_y), c, font=f, anchor="ls", fill=(0, 0, 0, 255))
+
+            alpha = np.array(raw_im.split()[3], dtype=np.float32)
+            if alpha.max() < 10:
+                adv = int(f.getlength(c)) or 16
+                char_data.append((None, adv, 0, 0))
+                continue
+
+            H, W = alpha.shape
+            y_c, x_c = np.mgrid[0:H, 0:W]
+            freq_x = random.uniform(0.08, 0.16)
+            freq_y = random.uniform(0.08, 0.16)
+            phase_x = random.uniform(0, math.pi * 2)
+            phase_y = random.uniform(0, math.pi * 2)
+            amp = random.uniform(0.35, 0.90) * jitter_mult
+
+            dx = np.sin(y_c * freq_y + phase_y) * amp
+            dy = np.cos(x_c * freq_x + phase_x) * (amp * 0.65)
+            nx = np.clip(x_c + dx, 0, W - 1).astype(int)
+            ny = np.clip(y_c + dy, 0, H - 1).astype(int)
+            deformed_alpha = alpha[ny, nx]
+
+            pressure = random.uniform(0.92, 1.05)
+            noise = np.random.uniform(0.95, 1.05, size=(H, W)).astype(np.float32)
+            final_alpha = np.clip(deformed_alpha * pressure * noise, 0, 255).astype(np.uint8)
+
+            cr = int(np.clip(base_r + random.randint(-3, 3), 0, 255))
+            cg = int(np.clip(base_g + random.randint(-3, 3), 0, 255))
+            cb = int(np.clip(base_b + random.randint(-3, 3), 0, 255))
+
+            c_im = Image.new("RGBA", (W, H), (cr, cg, cb, 0))
+            c_im.putalpha(Image.fromarray(final_alpha))
+
+            crot = random.uniform(-1.5, 1.5) * jitter_mult
+            if abs(crot) > 0.1:
+                c_im = c_im.rotate(crot, resample=Image.Resampling.BILINEAR, expand=True)
+
+            tight_b = c_im.getbbox()
+            if not tight_b:
+                adv = int(f.getlength(c)) or 16
+                char_data.append((None, adv, 0, 0))
+                continue
+
+            tight_patch = c_im.crop(tight_b)
+
+            c_scale_w = random.uniform(0.96, 1.04)
+            c_scale_h = random.uniform(0.97, 1.03)
+            if c_scale_w != 1.0 or c_scale_h != 1.0:
+                nw = max(1, round(tight_patch.width * c_scale_w))
+                nh = max(1, round(tight_patch.height * c_scale_h))
+                tight_patch = tight_patch.resize((nw, nh), resample=Image.Resampling.BILINEAR)
+
+            advance = max(1, round(f.getlength(c) * c_scale_w))
+            char_y_drift = random.uniform(-1.8, 1.8) * jitter_mult
+            char_base_in_patch = (patch_base_y - tight_b[1]) * c_scale_h
+            char_data.append((tight_patch, advance, char_base_in_patch, char_y_drift))
+
+        tot_w = pad * 2 + sum(item[1] for item in char_data) + 24
+        tot_h = int(ascent + descent + pad * 2)
+
+        word_patch = Image.new("RGBA", (max(1, tot_w), max(1, tot_h)), (0, 0, 0, 0))
+
+        cur_x = pad
+        for patch, advance, char_base_in_patch, char_y_drift in char_data:
+            if patch is not None:
+                paste_y = round(base_y + char_y_drift - char_base_in_patch)
+                word_patch.alpha_composite(patch, (round(cur_x), paste_y))
+            kerning = random.uniform(-1.2, 1.8) * jitter_mult
+            cur_x += advance + kerning
+
+        real_w = max(1, round(cur_x + pad))
+        word_patch = word_patch.crop((0, 0, real_w, word_patch.height))
+
+        if is_strikethrough:
+            mid_y = base_y - ascent * 0.35
+            y_wobble = random.uniform(-3, 3)
+            pdraw = ImageDraw.Draw(word_patch)
+            pdraw.line(
+                [(pad - 6, mid_y + y_wobble), (word_patch.width - pad + 6, mid_y - y_wobble * 0.5)],
+                fill=(base_r, base_g, base_b, 255),
+                width=int(3 * max(1.0, self.jitter_level)),
+            )
+
+        if (
+            abs(scale_factor - 1.0) > 0.01
+            or abs(word_shape_scale[0] - 1.0) > 0.001
+            or abs(word_shape_scale[1] - 1.0) > 0.001
+        ):
+            new_w = max(1, int(word_patch.width * scale_factor * word_shape_scale[0]))
+            new_h = max(1, int(word_patch.height * scale_factor * word_shape_scale[1]))
+            word_patch = word_patch.resize((new_w, new_h), resample=Image.Resampling.BILINEAR)
+            base_y = base_y * scale_factor * word_shape_scale[1]
+
+        if abs(rotation) > 0.05:
+            rot_patch = word_patch.rotate(rotation, resample=Image.Resampling.BILINEAR, expand=True)
+            diff_y = base_y - word_patch.height / 2.0
+            rot_base_y = rot_patch.height / 2.0 + diff_y
+            word_patch = rot_patch
+            base_y = rot_base_y
+
+        word_patch.info["baseline_offset"] = base_y
+        return word_patch
+
     def _render_word(
         self,
         word: str,
@@ -530,6 +730,11 @@ class HandwritingRenderer:
         rotation: float = 0.0,
     ) -> Image.Image:
         """Render a word with organic handwriting variation, hybrid lettering, and micro-rotation."""
+        if self._is_reenie(font):
+            return self._synthesize_word_reenie(
+                word, font, ink_color, is_strikethrough, scale_factor, slant, word_shape_scale, rotation
+            )
+
         if self._is_dawning(font):
             f_bad = self._font_at(FONT_MAP["bad_script"], font.size)
             pad = 24
@@ -659,6 +864,12 @@ class HandwritingRenderer:
                 f = f_bad if font_type == "bad" else font
                 total_w += f.getlength(seg)
             return int(round(total_w))
+        if self._is_reenie(font):
+            total_w = 0.0
+            for char in word:
+                f = self._font_for_char(char, font)
+                total_w += f.getlength(char)
+            return max(1, int(round(total_w)))
         font = self._font_for_text(word, font)
         bbox = self._text_bbox(word, font)
         return int(round((bbox[2] - bbox[0]) + max(0.0, slant) * (bbox[3] - bbox[1] + 32)))
