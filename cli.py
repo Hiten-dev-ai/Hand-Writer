@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from engine.ai_generator import generate_assignment_with_ai
-from engine.document_loader import SUPPORTED_EXTENSIONS, load_document_text
+from engine.document_loader import SUPPORTED_EXTENSIONS, load_document_blocks
 from engine.renderer import FONT_MAP, INK_PRESETS, HandwritingRenderer
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -14,7 +14,7 @@ OUTPUT_DIR = PROJECT_DIR / "Output"
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Convert documents to handwritten A4 PDFs")
+    parser = argparse.ArgumentParser(description="Convert documents to large handwritten A4 PDFs with natural line variation")
     parser.add_argument(
         "--input", "-i", type=str,
         help="Convert one DOCX, text-based PDF, TXT, or Markdown file",
@@ -26,13 +26,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output PDF path; single inputs default to Output/<input-name>.pdf",
     )
     parser.add_argument(
-        "--font", "-f", type=str, default="kalam", choices=list(FONT_MAP.keys()),
-        help="Handwriting font style",
+        "--font", "-f", type=str, default="dawning", choices=list(FONT_MAP.keys()),
+        help="Handwriting font style (default: dawning)",
     )
+    parser.add_argument("--font-size", type=int, default=112, help="Handwriting size (default: 112 pt); line spacing scales with it")
     parser.add_argument(
-        "--paper", "-p", type=str, default="blank",
-        choices=["ruled_margin", "ruled_plain", "grid", "blank", "transparent_notebook"],
-        help="Paper style (default: plain white A4)",
+        "--paper", "-p", type=str, default="top_left_guides",
+        choices=["ruled_margin", "ruled_plain", "grid", "blank", "top_left_guides", "double_border", "transparent_notebook"],
+        help="Paper style (default: white A4 with black top and left guides)",
     )
     parser.add_argument(
         "--ink", type=str, default="classic_black", choices=list(INK_PRESETS.keys()),
@@ -42,26 +43,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--heading-ink", type=str, default="same", choices=["auto_black", "same"],
         help="Heading ink mode (default: same as body)",
     )
-    parser.add_argument("--jitter", type=float, default=1.0, help="Handwriting variation (0.0 to 2.0)")
+    parser.add_argument("--jitter", type=float, default=2.2, help="Line-to-line variation (0.0 to 4.0; default: 2.2)")
     parser.add_argument(
-        "--date", type=str, default=datetime.today().strftime("%d/%m/%Y"),
+        "--date", type=str, default=datetime.today().strftime("%d|%m|%y"),
         help="Date text for paper styles that include a header",
     )
+    parser.add_argument("--student-name", type=str, default="", help="First-page student name in the top header")
+    parser.add_argument("--student-id", type=str, default="", help="First-page student ID in the top header")
+    parser.add_argument("--student-class", type=str, default="", help="First-page class in the top header")
     return parser
 
 
-def _render_pdf(text: str, output_path: Path, args: argparse.Namespace) -> int:
+def _render_pdf(text: str | list[dict], output_path: Path, args: argparse.Namespace) -> int:
     renderer = HandwritingRenderer(
         font_key=args.font,
         paper_style=args.paper,
         ink_style=args.ink,
         heading_ink=args.heading_ink,
+        font_size=args.font_size,
         jitter_level=args.jitter,
         date_text=args.date,
         subject_text=args.subject,
+        student_name=args.student_name,
+        student_id=args.student_id,
+        student_class=args.student_class,
         dpi=300,
     )
-    pages = renderer.render_assignment(text)
+    pages = renderer.render_document(text) if isinstance(text, list) else renderer.render_assignment(text)
     renderer.export_pdf(pages, str(output_path))
     print(f"Created {output_path} ({len(pages)} page(s), A4, 300 DPI).")
     return len(pages)
@@ -88,7 +96,7 @@ def _resolve_output(value: str | None, default_name: str) -> Path:
 
 def _render_one(source: Path, output_path: Path, args: argparse.Namespace) -> bool:
     try:
-        text = load_document_text(source)
+        text = load_document_blocks(source)
         _render_pdf(text, output_path, args)
         return True
     except Exception as exc:

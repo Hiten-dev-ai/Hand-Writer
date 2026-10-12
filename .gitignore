@@ -1,6 +1,7 @@
 # User input documents and generated PDFs/previews
 /Input/*
 !/Input/.gitkeep
+!/Input/dbms_assignment_3.md
 /Output/*
 !/Output/.gitkeep
 
@@ -15,3 +16,4 @@ venv/
 .env.*
 !.env.example
 *.log
+scratch/

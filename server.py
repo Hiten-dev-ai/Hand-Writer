@@ -90,11 +90,11 @@ class AssignmentHandler(SimpleHTTPRequestHandler):
 
     def _handle_render(self, data: dict):
         text = data.get("text", "")
-        font_key = data.get("font", "kalam")
-        paper_style = data.get("paper_style", "blank")
+        font_key = data.get("font", "dawning")
+        paper_style = data.get("paper_style", "top_left_guides")
         ink_style = data.get("ink_style", "classic_black")
         heading_ink = data.get("heading_ink", "same")
-        jitter_level = float(data.get("jitter_level", 1.0))
+        jitter_level = float(data.get("jitter_level", 2.0))
         date_text = data.get("date_text", "")
         subject_text = data.get("subject_text", "")
 
@@ -137,11 +137,11 @@ class AssignmentHandler(SimpleHTTPRequestHandler):
 
     def _handle_export_pdf(self, data: dict):
         text = data.get("text", "")
-        font_key = data.get("font", "kalam")
-        paper_style = data.get("paper_style", "blank")
+        font_key = data.get("font", "dawning")
+        paper_style = data.get("paper_style", "top_left_guides")
         ink_style = data.get("ink_style", "classic_black")
         heading_ink = data.get("heading_ink", "same")
-        jitter_level = float(data.get("jitter_level", 1.0))
+        jitter_level = float(data.get("jitter_level", 2.0))
         date_text = data.get("date_text", "")
         subject_text = data.get("subject_text", "")
 

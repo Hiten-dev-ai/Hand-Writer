@@ -1,11 +1,9 @@
-"""
-Handwritten Assignment Rendering Engine
-Generates realistic handwritten notebook pages and printable multi-page PDFs.
-"""
+"""Render large handwritten text with natural line-to-line variation."""
 
 import os
 import random
-import math
+import re
+import unicodedata
 from typing import List, Dict, Tuple, Optional
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -19,6 +17,10 @@ FONT_MAP = {
     "patrick_hand": os.path.join(FONTS_DIR, "PatrickHand-Regular.ttf"),
     "segoe_print": os.path.join(FONTS_DIR, "segoepr.ttf"),
     "segoe_script": os.path.join(FONTS_DIR, "segoesc.ttf"),
+    "bad_script": os.path.join(FONTS_DIR, "BadScript-Regular.ttf"),
+    "ritviks": os.path.join(FONTS_DIR, "RitviksHandwriting.ttf"),
+    "reenie": os.path.join(FONTS_DIR, "ReenieBeanie.ttf"),
+    "dawning": os.path.join(FONTS_DIR, "DawningofaNewDay.ttf"),
     "lucida": os.path.join(FONTS_DIR, "LHANDW.TTF"),
 }
 
@@ -33,46 +35,247 @@ INK_PRESETS = {
 class HandwritingRenderer:
     def __init__(
         self,
-        font_key: str = "kalam",
-        paper_style: str = "blank",
+        font_key: str = "dawning",
+        paper_style: str = "top_left_guides",
         ink_style: str = "classic_black",
         heading_ink: str = "same",
-        font_size: int = 50,
-        jitter_level: float = 1.0,
+        font_size: int = 112,
+        jitter_level: float = 2.2,
         dpi: int = 300,
         date_text: str = "",
         subject_text: str = "",
+        student_name: str = "",
+        student_id: str = "",
+        student_class: str = "",
     ):
-        self.font_key = font_key if font_key in FONT_MAP else "kalam"
-        self.font_path = FONT_MAP.get(self.font_key, FONT_MAP["kalam"])
+        self.font_key = font_key if font_key in FONT_MAP else "dawning"
+        self.font_path = FONT_MAP.get(self.font_key, FONT_MAP["dawning"])
         self.paper_style = paper_style
+        self.has_top_left_guides = paper_style in {"top_left_guides", "double_border"}
+        self.left_guide_x = 240
+        self.top_guide_y = 260
         self.ink_style = ink_style
         self.heading_ink = heading_ink
-        self.font_size = font_size
-        self.jitter_level = max(0.0, float(jitter_level))
+        # Dawning's em normalized to full natural size
+        self.font_size = round(font_size * 0.98) if self.font_key == "dawning" else font_size
+        self.jitter_level = max(0.0, min(4.0, float(jitter_level)))
         self.dpi = dpi
         self.date_text = date_text
         self.subject_text = subject_text
+        self.student_name = student_name
+        self.student_id = student_id
+        self.student_class = student_class
+        self._line_styles: Dict[Tuple[int, int], Dict[str, float]] = {}
+        self._line_style_seed = 0
+        self._font_cache: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
+        self._font_candidates_cache: Dict[Tuple[str, int], List[ImageFont.FreeTypeFont]] = {}
+        self._glyph_support_cache: Dict[Tuple[str, int, str], bool] = {}
+        self._missing_glyph_cache: Dict[Tuple[str, int], Tuple[Tuple[int, int], bytes]] = {}
 
         # Base A4 dimensions at 300 DPI: 2480 x 3508
         self.width = 2480
         self.height = 3508
         
-        # Notebook layout metrics (at 300 DPI)
-        self.top_margin_y = 430
-        self.line_spacing = 96
-        self.left_margin_x = 380
-        self.right_margin_x = self.width - 200
-        self.bottom_margin_y = self.height - 180
+        # Page layout metrics (at 300 DPI)
+        base_line_spacing = 152 if self.has_top_left_guides else 126
+        self.line_spacing = round(base_line_spacing * font_size / 130)
+        if self.has_top_left_guides:
+            self.top_margin_y = 380
+            self.left_margin_x = 350
+            self.right_margin_x = self.width - 180
+            self.bottom_margin_y = self.height - 200
+        else:
+            self.top_margin_y = 430
+            self.left_margin_x = 380
+            self.right_margin_x = self.width - 200
+            self.bottom_margin_y = self.height - 180
 
         # Max lines per page
         self.max_lines = int((self.bottom_margin_y - self.top_margin_y) // self.line_spacing)
 
         # Preload font instances
-        self.font_main = ImageFont.truetype(self.font_path, self.font_size)
-        self.font_heading = ImageFont.truetype(self.font_path, int(self.font_size * 1.15))
-        self.font_margin = ImageFont.truetype(self.font_path, int(self.font_size * 0.95))
-        self.font_small = ImageFont.truetype(self.font_path, int(self.font_size * 0.72))
+        self.font_main = self._font_at(self.font_path, self.font_size)
+        self.font_heading = self._font_at(self.font_path, int(self.font_size * 1.15))
+        self.font_margin = self._font_at(self.font_path, int(self.font_size * 0.95))
+        self.font_small = self._font_at(self.font_path, int(self.font_size * 0.72))
+        self.font_bad_script = self._font_at(FONT_MAP["bad_script"], self.font_size)
+        self.font_ink_free = self._font_at(FONT_MAP["ink_free"], self.font_size)
+        self._number_fonts: Dict[int, ImageFont.FreeTypeFont] = {}
+
+    def _font_path_key(self, path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    def _font_at(self, path: str, size: int) -> ImageFont.FreeTypeFont:
+        size = max(1, int(size))
+        key = (self._font_path_key(path), size)
+        if key not in self._font_cache:
+            self._font_cache[key] = ImageFont.truetype(path, size)
+        return self._font_cache[key]
+
+    def _number_font(self, size: int) -> ImageFont.FreeTypeFont:
+        """Use clear, regular handwritten numerals at the requested text size."""
+        if size not in self._number_fonts:
+            self._number_fonts[size] = self._font_at(FONT_MAP["ink_free"], size)
+        return self._number_fonts[size]
+
+    def _upright_number_font(self, reference_font: ImageFont.FreeTypeFont) -> ImageFont.FreeTypeFont:
+        return self._number_font(reference_font.size)
+
+    def _font_for_text(self, text: str, font: ImageFont.FreeTypeFont) -> ImageFont.FreeTypeFont:
+        number = text.strip("([{<").rstrip(".,;:!?)]}>")
+        if number.isdigit():
+            return self._number_font(max(1, font.size))
+        if self._font_supports_text(font, text):
+            return font
+        return next(
+            (candidate for candidate in self._font_candidates(font)
+             if self._font_supports_text(candidate, text)),
+            font,
+        )
+
+    def _font_candidates(self, font: ImageFont.FreeTypeFont) -> List[ImageFont.FreeTypeFont]:
+        cache_key = (self._font_path_key(font.path), font.size)
+        if cache_key in self._font_candidates_cache:
+            return self._font_candidates_cache[cache_key]
+        paths = [font.path]
+        paths.extend(FONT_MAP[key] for key in (
+            "ink_free", "kalam", "patrick_hand", "caveat", "reenie", "dawning",
+            "bad_script", "ritviks", "lucida", "segoe_script", "segoe_print",
+        ))
+        if os.name == "nt":
+            windows_fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+            paths.extend(os.path.join(windows_fonts, name) for name in (
+                "seguisym.ttf", "symbol.ttf", "arial.ttf", "Nirmala.ttc", "Nirmala.ttf",
+                "mangal.ttf", "msyh.ttc", "simhei.ttf", "meiryo.ttc", "malgun.ttf",
+                "gulim.ttc", "mingliu.ttc", "batang.ttc", "LeelawUI.ttf", "tahoma.ttf",
+                "YuGothM.ttc", "arabtype.ttf",
+            ))
+        else:
+            paths.extend((
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+            ))
+
+        candidates = []
+        seen = set()
+        for path in paths:
+            key = self._font_path_key(path)
+            if key in seen or not os.path.isfile(path):
+                continue
+            seen.add(key)
+            candidates.append(font if key == self._font_path_key(font.path) else self._font_at(path, font.size))
+        self._font_candidates_cache[cache_key] = candidates
+        return candidates
+
+    def _font_supports_character(self, font: ImageFont.FreeTypeFont, char: str) -> bool:
+        if unicodedata.category(char) == "Cf" or char in ("\ufe0e", "\ufe0f"):
+            return True
+        key = (self._font_path_key(font.path), font.size, char)
+        if key not in self._glyph_support_cache:
+            try:
+                glyph = font.getmask(char)
+                font_key = (key[0], font.size)
+                if font_key not in self._missing_glyph_cache:
+                    # FreeType maps absent characters to the same glyph as unassigned U+0378.
+                    missing = font.getmask("\u0378")
+                    self._missing_glyph_cache[font_key] = (missing.size, bytes(missing))
+                missing_size, missing_bytes = self._missing_glyph_cache[font_key]
+                self._glyph_support_cache[key] = (
+                    glyph.size != missing_size or bytes(glyph) != missing_bytes
+                )
+            except (OSError, UnicodeError, ValueError):
+                self._glyph_support_cache[key] = False
+        return self._glyph_support_cache[key]
+
+    def _font_supports_text(self, font: ImageFont.FreeTypeFont, text: str) -> bool:
+        return all(self._font_supports_character(font, char) for char in text)
+
+    def _text_clusters(self, text: str) -> List[str]:
+        clusters = []
+        join_next = False
+        for char in text:
+            if clusters and (
+                unicodedata.category(char) in {"Mn", "Mc", "Me"}
+                or char in ("\u200c", "\u200d", "\ufe0e", "\ufe0f")
+                or join_next
+            ):
+                clusters[-1] += char
+            else:
+                clusters.append(char)
+            join_next = char == "\u200d"
+        return clusters
+
+    def _font_runs(
+        self, text: str, font: ImageFont.FreeTypeFont
+    ) -> List[Tuple[ImageFont.FreeTypeFont, str]]:
+        if self._font_supports_text(font, text):
+            return [(font, text)]
+        candidates = self._font_candidates(font)
+        runs: List[Tuple[ImageFont.FreeTypeFont, str]] = []
+        for cluster in self._text_clusters(text):
+            cluster_font = next(
+                (candidate for candidate in candidates if self._font_supports_text(candidate, cluster)),
+                None,
+            )
+            if cluster_font is None:
+                for char in cluster:
+                    char_font = next(
+                        (candidate for candidate in candidates if self._font_supports_character(candidate, char)),
+                        None,
+                    )
+                    if char_font is None:
+                        raise ValueError(
+                            f"No available font can render {char!r} (U+{ord(char):04X})."
+                        )
+                    self._append_font_run(runs, char_font, char)
+            else:
+                self._append_font_run(runs, cluster_font, cluster)
+        return runs
+
+    def _append_font_run(
+        self, runs: List[Tuple[ImageFont.FreeTypeFont, str]], font: ImageFont.FreeTypeFont, text: str
+    ) -> None:
+        if runs and self._font_path_key(runs[-1][0].path) == self._font_path_key(font.path):
+            runs[-1] = (runs[-1][0], runs[-1][1] + text)
+        else:
+            runs.append((font, text))
+
+    def _text_bbox(self, text: str, font: ImageFont.FreeTypeFont) -> Tuple[int, int, int, int]:
+        cursor = 0.0
+        left = top = float("inf")
+        right = bottom = float("-inf")
+        for run_font, run in self._font_runs(text, font):
+            bounds = run_font.getbbox(run)
+            left = min(left, cursor + bounds[0])
+            top = min(top, bounds[1])
+            right = max(right, cursor + bounds[2])
+            bottom = max(bottom, bounds[3])
+            cursor += run_font.getlength(run)
+        if left == float("inf"):
+            return (0, 0, 0, 0)
+        return (round(left), round(top), round(right), round(bottom))
+
+    def _text_ascent(self, text: str, font: ImageFont.FreeTypeFont) -> int:
+        return max((run_font.getmetrics()[0] for run_font, _ in self._font_runs(text, font)), default=font.getmetrics()[0])
+
+    def _draw_text_with_fallback(
+        self,
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        font: ImageFont.FreeTypeFont,
+        fill,
+        origin: Tuple[int, int],
+        text_bounds: Optional[Tuple[int, int, int, int]] = None,
+    ) -> None:
+        bounds = text_bounds or self._text_bbox(text, font)
+        cursor = float(origin[0])
+        for run_font, run in self._font_runs(text, font):
+            run_bounds = run_font.getbbox(run)
+            y = origin[1] + bounds[1] - run_bounds[1]
+            draw.text((round(cursor), round(y)), run, font=run_font, fill=fill)
+            cursor += run_font.getlength(run)
 
     def _get_ink_rgb(self, role: str = "body") -> Tuple[int, int, int]:
         """Return ink RGB, keeping black ink pure while varying colored ink subtly."""
@@ -94,18 +297,150 @@ class HandwritingRenderer:
             return (r, g, b)
         return base_rgb
 
+    def _get_line_style(self, page_idx: int, line_idx: int) -> Dict[str, float]:
+        """Keep letters steady within a line while varying each line naturally."""
+        key = (page_idx, line_idx)
+        if key not in self._line_styles:
+            rng = random.Random(self._line_style_seed + page_idx * 1_000_003 + line_idx * 7_919)
+            amount = min(1.0, self.jitter_level / 4.0)
+            self._line_styles[key] = {
+                "scale": 1.0 + rng.uniform(-0.055, 0.06) * amount,
+                "spacing": 1.0 + rng.uniform(-0.035, 0.035) * amount,
+                "baseline": rng.uniform(-5.0, 5.0) * amount,
+                "line_gap": rng.uniform(-2.0, 2.0) * amount,
+                "indent": rng.uniform(-9.0, 15.0) * amount,
+                "slant": (
+                    0.12 + rng.uniform(-0.035, 0.035) * amount
+                    if self.font_key == "ink_free" else 0.0
+                ),
+            }
+        return self._line_styles[key]
+
+    def _is_dawning(self, font: ImageFont.FreeTypeFont) -> bool:
+        return self.font_key == "dawning" and self._font_path_key(font.path) == self._font_path_key(self.font_path)
+
+    def _should_use_print_word(self, word: str) -> bool:
+        """Determines if a word should switch to quick print ('less cursive sometimes')."""
+        clean = re.sub(r'^[^\w]+|[^\w]+$', '', word)
+        if not clean:
+            return False
+        if clean.isupper() and len(clean) > 1:
+            return True
+        if any(c.isdigit() for c in clean):
+            return True
+        if len(clean) == 1 and clean.isupper():
+            return True
+        # Natural student inconsistency: ~22% of normal body words switch to print
+        h = sum(ord(c) for c in clean)
+        return (h % 9) in (0, 4)
+
+    def _segment_dawning_word(self, word: str) -> List[Tuple[str, str]]:
+        """
+        Splits a word into uppercase/digits/symbols vs lowercase runs.
+        Uppercase letters, numbers, and symbols use clear handwriting print (Bad Script),
+        while lowercase runs connect in Dawning script, ensuring 100% legibility.
+        """
+        if self._should_use_print_word(word):
+            return [("bad", word)]
+        parts: List[Tuple[str, str]] = []
+        i = 0
+        while i < len(word):
+            c = word[i]
+            if c.isupper() or c.isdigit() or not c.isalpha():
+                start = i
+                while i < len(word) and (word[i].isupper() or word[i].isdigit() or not word[i].isalpha()):
+                    i += 1
+                parts.append(("bad", word[start:i]))
+            else:
+                start = i
+                while i < len(word) and word[i].islower():
+                    i += 1
+                parts.append(("daw", word[start:i]))
+        return parts or [("daw", word)]
+
+    def _word_baseline_offset(
+        self,
+        word: str,
+        font: ImageFont.FreeTypeFont,
+        scale_factor: float,
+    ) -> float:
+        """Return a word patch's baseline so every word can share its line baseline."""
+        if self._is_dawning(font):
+            pad = 24
+            parts = self._segment_dawning_word(word)
+            f_bad = self._font_at(FONT_MAP["bad_script"], font.size)
+            ascent = 0
+            for font_type, seg in parts:
+                f = f_bad if font_type == "bad" else font
+                ascent = max(ascent, -f.getbbox(seg, anchor="ls")[1])
+            return (pad + ascent) * scale_factor
+
+        font = self._font_for_text(word, font)
+        bbox = self._text_bbox(word, font)
+        ascent = self._text_ascent(word, font)
+        return (16 - bbox[1] + ascent) * scale_factor
+
     def create_paper_background(self, page_num: int, total_pages: int = 1) -> Image.Image:
-        """Draws realistic notebook paper with ruled lines, margin, and top header box."""
+        """Draw printable paper, including the default top and left writing guides."""
         if self.paper_style == "transparent_notebook":
             # Pure white/transparent for printing directly on physical ruled paper sheets
             return Image.new("RGBA", (self.width, self.height), (255, 255, 255, 0))
 
-        # Paper base color: warm soft ivory / cream
-        bg_color = (252, 251, 248) if self.paper_style != "blank" else (255, 255, 255)
+        # The default page is pure white for black-ink printing.
+        bg_color = (255, 255, 255) if self.paper_style == "blank" or self.has_top_left_guides else (252, 251, 248)
         paper = Image.new("RGB", (self.width, self.height), bg_color)
         draw = ImageDraw.Draw(paper)
 
-        if self.paper_style == "blank":
+        if self.paper_style == "blank" or self.has_top_left_guides:
+            if self.has_top_left_guides:
+                draw.line([(self.left_guide_x, 0), (self.left_guide_x, self.height)], fill=(0, 0, 0), width=2)
+                draw.line([(0, self.top_guide_y), (self.width, self.top_guide_y)], fill=(0, 0, 0), width=2)
+                if page_num == 1:
+                    header_font = ImageFont.truetype(
+                        self.font_path, max(1, round(self.font_small.size * 1.15))
+                    )
+                    header_ink = self._get_ink_rgb("body")
+                    if self.date_text:
+                        date_size = max(1, round(self.font_size * 0.62))
+                        date_font = self._font_for_text(self.date_text, self._number_font(date_size))
+                        date_bounds = self._text_bbox(self.date_text, date_font)
+                        max_date_width = self.left_guide_x - 40
+                        while date_bounds[2] - date_bounds[0] > max_date_width and date_size > 1:
+                            date_size -= 1
+                            date_font = self._font_for_text(self.date_text, self._number_font(date_size))
+                            date_bounds = self._text_bbox(self.date_text, date_font)
+                        date_width = date_bounds[2] - date_bounds[0]
+                        date_x = (self.left_guide_x - date_width) / 2 - date_bounds[0]
+                        self._draw_text_with_fallback(
+                            draw, self.date_text, date_font, header_ink,
+                            (round(date_x), self.top_guide_y - 14 - date_bounds[3]), date_bounds,
+                        )
+                    header_entries = []
+                    for line in (self.student_name, self.student_class, self.student_id):
+                        if not line:
+                            continue
+                        if line == self.student_class:
+                            line_font = ImageFont.truetype(
+                                FONT_MAP["ink_free"], max(1, round(header_font.size * 0.85))
+                            )
+                        elif line == self.student_id and line.isdigit():
+                            line_font = self._number_font(max(1, round(header_font.size * 0.85)))
+                        else:
+                            line_font = self._font_for_text(line, header_font)
+                        bounds = self._text_bbox(line, line_font)
+                        header_entries.append((line, line_font, bounds))
+
+                    header_width = max((bounds[2] - bounds[0] for _, _, bounds in header_entries), default=0)
+                    header_left = self.width - 120 - header_width
+                    row_spacing = 52
+                    total_header_h = len(header_entries) * row_spacing
+                    visible_top = max(40, (self.top_guide_y - total_header_h) // 2)
+                    for line, line_font, bounds in header_entries:
+                        x = header_left - bounds[0]
+                        self._draw_text_with_fallback(
+                            draw, line, line_font, header_ink, (x, visible_top - bounds[1]), bounds
+                        )
+                        visible_top += row_spacing
             return paper
 
         line_color = (195, 213, 233)     # Faint soft blue ruled lines
@@ -161,14 +496,25 @@ class HandwritingRenderer:
             # Handwritten Date and Page Number
             ink_hdr = self._get_ink_rgb("heading")
             page_str = f"{page_num:02d}"
-            draw.text((box_x + 230, box_y + box_h // 2 + 16), page_str, fill=ink_hdr, font=self.font_margin)
+            draw.text(
+                (box_x + 230, box_y + box_h // 2 + 16), page_str, fill=ink_hdr,
+                font=self._font_for_text(page_str, self.font_margin),
+            )
 
             if self.date_text:
-                draw.text((box_x + 190, box_y + 16), self.date_text, fill=ink_hdr, font=self.font_margin)
+                self._draw_text_with_fallback(
+                    draw, self.date_text, self._upright_number_font(self.font_margin),
+                    ink_hdr, (box_x + 190, box_y + 16),
+                )
 
             if self.subject_text and self.paper_style == "ruled_margin":
                 subj_ink = self._get_ink_rgb("heading")
-                draw.text((self.left_margin_x + 40, 240), f"Subject: {self.subject_text}", fill=subj_ink, font=self.font_heading)
+                subject = f"Subject: {self.subject_text}"
+                subject_bounds = self._text_bbox(subject, self.font_heading)
+                self._draw_text_with_fallback(
+                    draw, subject, self.font_heading, subj_ink,
+                    (self.left_margin_x + 40, 240), subject_bounds,
+                )
 
         return paper
 
@@ -179,52 +525,143 @@ class HandwritingRenderer:
         ink_color: Tuple[int, int, int],
         is_strikethrough: bool = False,
         scale_factor: float = 1.0,
-        extra_rot: float = 0.0
+        slant: float = 0.0,
+        word_shape_scale: Tuple[float, float] = (1.0, 1.0),
+        rotation: float = 0.0,
     ) -> Image.Image:
-        """Renders an individual word with organic scale, rotation, and ink pressure variation."""
-        bbox = font.getbbox(word)
+        """Render a word with organic handwriting variation, hybrid lettering, and micro-rotation."""
+        if self._is_dawning(font):
+            f_bad = self._font_at(FONT_MAP["bad_script"], font.size)
+            pad = 24
+            if ink_color in ((0, 0, 0), (10, 10, 10)):
+                val = random.randint(0, 20)
+                alpha = random.randint(242, 255)
+                fill_color = (val, val, val, alpha)
+            else:
+                fill_color = ink_color + (255,)
+
+            parts = self._segment_dawning_word(word)
+            ascent = 0
+            descent = 0
+            pw = pad * 2
+            for font_type, seg in parts:
+                f = f_bad if font_type == "bad" else font
+                b = f.getbbox(seg, anchor="ls")
+                ascent = max(ascent, -b[1])
+                descent = max(descent, max(0, b[3]))
+                pw += int(f.getlength(seg))
+
+            ph = int(ascent + descent + pad * 2)
+            patch = Image.new("RGBA", (max(1, pw), max(1, ph)), (0, 0, 0, 0))
+            pdraw = ImageDraw.Draw(patch)
+            base_y = pad + ascent
+
+            cur_px = pad
+            for font_type, seg in parts:
+                f = f_bad if font_type == "bad" else font
+                pdraw.text((cur_px, base_y), seg, font=f, anchor="ls", fill=fill_color)
+                cur_px += int(f.getlength(seg))
+
+            if is_strikethrough:
+                mid_y = base_y - ascent * 0.4
+                y_wobble = random.uniform(-3, 3)
+                pdraw = ImageDraw.Draw(patch)
+                pdraw.line(
+                    [(pad - 6, mid_y + y_wobble), (patch.width - pad + 6, mid_y - y_wobble * 0.5)],
+                    fill=fill_color,
+                    width=int(3 * max(1.0, self.jitter_level)),
+                )
+
+            if (
+                abs(scale_factor - 1.0) > 0.01
+                or abs(word_shape_scale[0] - 1.0) > 0.001
+                or abs(word_shape_scale[1] - 1.0) > 0.001
+            ):
+                new_w = max(1, int(patch.width * scale_factor * word_shape_scale[0]))
+                new_h = max(1, int(patch.height * scale_factor * word_shape_scale[1]))
+                patch = patch.resize((new_w, new_h), resample=Image.Resampling.BILINEAR)
+                base_y = base_y * scale_factor * word_shape_scale[1]
+
+            if abs(rotation) > 0.05:
+                rot_patch = patch.rotate(rotation, resample=Image.Resampling.BILINEAR, expand=True)
+                diff_y = base_y - patch.height / 2.0
+                rot_base_y = rot_patch.height / 2.0 + diff_y
+                patch = rot_patch
+                base_y = rot_base_y
+
+            patch.info["baseline_offset"] = base_y
+            return patch
+
+        font = self._font_for_text(word, font)
+        bbox = self._text_bbox(word, font)
         pad_x, pad_y = 16, 16
         w = max(1, bbox[2] - bbox[0] + pad_x * 2)
         h = max(1, bbox[3] - bbox[1] + pad_y * 2)
 
         patch = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         p_draw = ImageDraw.Draw(patch)
-
-        # Baseline alignment
         draw_x = pad_x - bbox[0]
         draw_y = pad_y - bbox[1]
-        
-        # Subtle alpha variation simulating pen pressure / dry spots
-        alpha = random.randint(235, 255) if self.jitter_level > 0.5 else 255
-        p_draw.text((draw_x, draw_y), word, font=font, fill=ink_color + (alpha,))
+        self._draw_text_with_fallback(
+            p_draw, word, font, ink_color + (255,), (draw_x, draw_y), bbox
+        )
 
         if is_strikethrough:
-            # Draw realistic single line strike-through (simulating student crossing out a mistake)
             mid_y = pad_y + (bbox[3] - bbox[1]) * 0.55
             strike_color = ink_color + (random.randint(220, 250),)
             y_wobble = random.uniform(-3, 3)
             p_draw.line(
                 [(pad_x - 6, mid_y + y_wobble), (w - pad_x + 6, mid_y - y_wobble * 0.5)],
                 fill=strike_color,
-                width=int(3 * max(1.0, self.jitter_level))
+                width=int(3 * max(1.0, self.jitter_level)),
             )
 
-        # Apply scale variation if requested (some words written slightly smaller or larger)
-        if abs(scale_factor - 1.0) > 0.01:
-            new_w = max(1, int(w * scale_factor))
-            new_h = max(1, int(h * scale_factor))
+        base_y = (pad_y - bbox[1] + self._text_ascent(word, font)) * scale_factor
+        if (
+            abs(scale_factor - 1.0) > 0.01
+            or abs(word_shape_scale[0] - 1.0) > 0.001
+            or abs(word_shape_scale[1] - 1.0) > 0.001
+        ):
+            new_w = max(1, int(w * scale_factor * word_shape_scale[0]))
+            new_h = max(1, int(h * scale_factor * word_shape_scale[1]))
             patch = patch.resize((new_w, new_h), resample=Image.Resampling.BILINEAR)
 
-        # Organic rotation (random word tilt)
-        total_angle = (random.uniform(-1.8, 1.8) * self.jitter_level) + extra_rot
-        if abs(total_angle) > 0.1:
-            patch = patch.rotate(total_angle, resample=Image.Resampling.BICUBIC, expand=True)
+        if slant > 0.001:
+            shear_width = int(round(slant * patch.height))
+            patch = patch.transform(
+                (patch.width + shear_width, patch.height),
+                Image.Transform.AFFINE,
+                (1, slant, -slant * patch.height, 0, 1, 0),
+                resample=Image.Resampling.BICUBIC,
+            )
 
+        if abs(rotation) > 0.05:
+            rot_patch = patch.rotate(rotation, resample=Image.Resampling.BILINEAR, expand=True)
+            diff_y = base_y - patch.height / 2.0
+            rot_base_y = rot_patch.height / 2.0 + diff_y
+            patch = rot_patch
+            base_y = rot_base_y
+
+        patch.info["baseline_offset"] = base_y
         return patch
 
-    def _measure_word_width(self, word: str, font: ImageFont.FreeTypeFont) -> int:
-        bbox = font.getbbox(word)
-        return bbox[2] - bbox[0]
+    def _measure_word_width(
+        self,
+        word: str,
+        font: ImageFont.FreeTypeFont,
+        slant: float = 0.0,
+    ) -> int:
+        if self._is_dawning(font):
+            parts = self._segment_dawning_word(word)
+            f_bad = self._font_at(FONT_MAP["bad_script"], font.size)
+            total_w = 0.0
+            for font_type, seg in parts:
+                f = f_bad if font_type == "bad" else font
+                total_w += f.getlength(seg)
+            return int(round(total_w))
+        font = self._font_for_text(word, font)
+        bbox = self._text_bbox(word, font)
+        return int(round((bbox[2] - bbox[0]) + max(0.0, slant) * (bbox[3] - bbox[1] + 32)))
 
     def _parse_text_into_tokens(self, raw_text: str) -> List[Dict]:
         """
@@ -306,11 +743,26 @@ class HandwritingRenderer:
 
         return blocks
 
+    def render_document(self, blocks: List[Dict]) -> List[Image.Image]:
+        """Preserve structured document blocks in a handwritten page layout."""
+        from engine.page_layout import PageLayout
+        self._line_styles = {}
+        # Keep preview and export reproducible while retaining line variation.
+        self._line_style_seed = 7419
+        return PageLayout(self).render(blocks)
+
     def render_assignment(self, raw_text: str) -> List[Image.Image]:
+        if self.has_top_left_guides or self.paper_style == "blank":
+            return self.render_document(self._parse_text_into_tokens(raw_text))
+        return self._render_legacy_assignment(raw_text)
+
+    def _render_legacy_assignment(self, raw_text: str) -> List[Image.Image]:
         """
         Renders complete assignment into a list of PIL Images (one image per page).
         Supports automatic pagination, word wrapping, baseline matching, and human jitter.
         """
+        self._line_styles = {}
+        self._line_style_seed = random.randrange(1 << 30)
         blocks = self._parse_text_into_tokens(raw_text)
         pages: List[Image.Image] = []
         page_draws: List[ImageDraw.Draw] = []
@@ -342,32 +794,44 @@ class HandwritingRenderer:
                 continue
 
             elif b_type == "heading1":
-                # Render centered or bold heading across the top
+                # Render centered headings across the top
                 heading_text = block["text"]
                 font = self.font_heading
                 ink_color = self._get_ink_rgb("heading")
-                y_baseline = self.top_margin_y + curr_line_idx * self.line_spacing - 6
+                line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                scale_factor = line_style["scale"]
+                space_width = self._measure_word_width(" ", font)
+                y_baseline = self.top_margin_y + curr_line_idx * self.line_spacing - 6 + line_style["baseline"]
 
                 # Measure full heading width
                 words = heading_text.split()
-                line_w = sum(self._measure_word_width(w, font) for w in words) + (len(words) - 1) * space_base_width
-                start_x = max(self.left_margin_x + 30, (self.width - line_w) // 2)
+                line_w = (
+                    sum(self._measure_word_width(w, font, line_style["slant"]) * scale_factor for w in words)
+                    + max(0, len(words) - 1) * space_width * line_style["spacing"]
+                )
+                if self.has_top_left_guides:
+                    start_x = self.left_margin_x + 8 + line_style["indent"]
+                else:
+                    start_x = max(self.left_margin_x + 30, (self.width - line_w) // 2)
 
                 cur_x = start_x
                 for w in words:
-                    patch = self._render_word(w, font, ink_color)
-                    patch_y = int(y_baseline - (patch.height * 0.72) + random.uniform(-1.5, 1.5) * self.jitter_level)
+                    patch = self._render_word(
+                        w, font, ink_color, scale_factor=scale_factor, slant=line_style["slant"]
+                    )
+                    patch_y = int(y_baseline - self._word_baseline_offset(w, font, scale_factor))
                     pages[curr_page_idx].alpha_composite(patch, (int(cur_x), patch_y))
-                    cur_x += self._measure_word_width(w, font) + space_base_width
+                    cur_x += self._measure_word_width(w, font, line_style["slant"]) * scale_factor + space_width * line_style["spacing"]
 
-                # Draw subtle hand-drawn underline for title
-                draw = ImageDraw.Draw(pages[curr_page_idx])
-                und_y = y_baseline + 8
-                draw.line(
-                    [(start_x - 10, und_y), (cur_x + 10, und_y + random.uniform(-1, 1))],
-                    fill=ink_color + (220,),
-                    width=2
-                )
+                # Keep the default guide page free of decorative or ruled lines.
+                if not self.has_top_left_guides:
+                    draw = ImageDraw.Draw(pages[curr_page_idx])
+                    und_y = y_baseline + 8
+                    draw.line(
+                        [(start_x - 10, und_y), (cur_x + 10, und_y + random.uniform(-1, 1))],
+                        fill=ink_color + (220,),
+                        width=2
+                    )
 
                 curr_line_idx += 2  # Leave space after heading
                 continue
@@ -376,15 +840,21 @@ class HandwritingRenderer:
                 heading_text = block["text"]
                 font = self.font_heading
                 ink_color = self._get_ink_rgb("heading")
-                y_baseline = self.top_margin_y + curr_line_idx * self.line_spacing - 6
+                line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                scale_factor = line_style["scale"]
+                space_width = self._measure_word_width(" ", font)
+                y_baseline = self.top_margin_y + curr_line_idx * self.line_spacing - 6 + line_style["baseline"]
 
-                cur_x = self.left_margin_x + 40
+                line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                cur_x = self.left_margin_x + (8 if self.has_top_left_guides else 40) + line_style["indent"]
                 words = heading_text.split()
                 for w in words:
-                    patch = self._render_word(w, font, ink_color)
-                    patch_y = int(y_baseline - (patch.height * 0.72) + random.uniform(-1.2, 1.2) * self.jitter_level)
+                    patch = self._render_word(
+                        w, font, ink_color, scale_factor=scale_factor, slant=line_style["slant"]
+                    )
+                    patch_y = int(y_baseline - patch.info.get("baseline_offset", self._word_baseline_offset(w, font, scale_factor)))
                     pages[curr_page_idx].alpha_composite(patch, (int(cur_x), patch_y))
-                    cur_x += self._measure_word_width(w, font) + space_base_width
+                    cur_x += self._measure_word_width(w, font, line_style["slant"]) * scale_factor + space_width * line_style["spacing"]
 
                 curr_line_idx += 1
                 continue
@@ -398,12 +868,23 @@ class HandwritingRenderer:
                 if margin_tag and self.paper_style == "ruled_margin":
                     margin_font = self.font_margin
                     m_ink = self._get_ink_rgb("margin")
-                    y_baseline = self.top_margin_y + curr_line_idx * self.line_spacing - 4
-                    tag_w = self._measure_word_width(margin_tag, margin_font)
+                    line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                    y_baseline = self.top_margin_y + curr_line_idx * self.line_spacing - 4 + line_style["baseline"]
+                    tag_w = self._measure_word_width(margin_tag, margin_font, line_style["slant"])
                     tag_x = max(80, self.left_margin_x - tag_w - 40)
 
-                    patch = self._render_word(margin_tag, margin_font, m_ink)
-                    patch_y = int(y_baseline - (patch.height * 0.7) + random.uniform(-1.0, 1.0) * self.jitter_level)
+                    patch = self._render_word(
+                        margin_tag,
+                        margin_font,
+                        m_ink,
+                        scale_factor=line_style["scale"],
+                        slant=line_style["slant"],
+                    )
+                    patch_y = int(
+                        y_baseline - self._word_baseline_offset(
+                            margin_tag, margin_font, line_style["scale"]
+                        )
+                    )
                     pages[curr_page_idx].alpha_composite(patch, (int(tag_x), patch_y))
 
                 # Now wrap and render body words across lines
@@ -411,18 +892,20 @@ class HandwritingRenderer:
                 font = self.font_main
                 ink_role = "heading" if (b_type == "margin_item" and margin_tag.startswith("Q")) else "body"
 
-                start_x = self.left_margin_x + 35
+                start_x = self.left_margin_x + (8 if self.has_top_left_guides else 35)
                 if is_bullet:
-                    start_x += 40
+                    start_x += 18 if self.has_top_left_guides else 40
 
-                cur_x = start_x
+                line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                cur_x = start_x + line_style["indent"]
                 # Margin drift: hand naturally drifts slightly as it writes down the page
                 drift_x = 0
 
                 # If bullet point, draw the bullet dot on first line
                 if is_bullet:
-                    b_dot_y = self.top_margin_y + curr_line_idx * self.line_spacing - 24
-                    b_dot_x = self.left_margin_x + 45
+                    line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                    b_dot_y = self.top_margin_y + curr_line_idx * self.line_spacing - 24 + line_style["baseline"]
+                    b_dot_x = self.left_margin_x + (12 if self.has_top_left_guides else 45) + line_style["indent"]
                     draw = ImageDraw.Draw(pages[curr_page_idx])
                     b_ink = self._get_ink_rgb("body")
                     draw.ellipse([(b_dot_x, b_dot_y), (b_dot_x + 8, b_dot_y + 8)], fill=b_ink + (240,))
@@ -435,12 +918,10 @@ class HandwritingRenderer:
                         is_strike = True
                         clean_w = w[2:-2]
 
-                    # Calculate word scale variation (some words slightly bigger/smaller)
-                    scale_factor = 1.0
-                    if self.jitter_level > 0.3:
-                        scale_factor = 1.0 + random.uniform(-0.06, 0.06) * min(2.0, self.jitter_level)
+                    line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                    scale_factor = line_style["scale"]
 
-                    w_width = int(self._measure_word_width(clean_w, font) * scale_factor)
+                    w_width = int(self._measure_word_width(clean_w, font, line_style["slant"]) * scale_factor)
 
                     # Check word wrap
                     if cur_x + w_width > self.right_margin_x:
@@ -455,28 +936,29 @@ class HandwritingRenderer:
                             drift_x += random.uniform(-1.8, 1.8) * self.jitter_level
                             drift_x = max(-25, min(35, drift_x))
 
-                        cur_x = start_x + drift_x
+                        line_style = self._get_line_style(curr_page_idx, curr_line_idx)
+                        cur_x = start_x + line_style["indent"] + drift_x
+                        scale_factor = line_style["scale"]
+                        w_width = int(self._measure_word_width(clean_w, font, line_style["slant"]) * scale_factor)
 
                     y_baseline = self.top_margin_y + curr_line_idx * self.line_spacing - 4
                     ink_color = self._get_ink_rgb(ink_role)
 
-                    # Natural wavy baseline (hand swoops slightly up/down across line)
-                    wave_y = math.sin((cur_x - start_x) / 320.0) * (2.4 * self.jitter_level)
-                    jitter_y = (random.uniform(-2.2, 2.2) * self.jitter_level) + wave_y
-
+                    jitter_y = line_style["baseline"]
                     patch = self._render_word(
                         clean_w,
                         font,
                         ink_color,
                         is_strikethrough=is_strike,
-                        scale_factor=scale_factor
+                        scale_factor=scale_factor,
+                        slant=line_style["slant"],
                     )
 
-                    patch_y = int(y_baseline - (patch.height * 0.72) + jitter_y)
+                    patch_y = int(y_baseline + jitter_y - patch.info.get("baseline_offset", self._word_baseline_offset(clean_w, font, scale_factor)))
                     pages[curr_page_idx].alpha_composite(patch, (int(cur_x), patch_y))
 
-                    # High spacing variance between words
-                    sp_jitter = 1.0 + (random.uniform(-0.25, 0.28) * min(1.8, self.jitter_level)) if self.jitter_level > 0 else 1.0
+                    # Keep word spacing steady inside a line; vary it between lines.
+                    sp_jitter = line_style["spacing"]
                     cur_x += w_width + max(8, int(space_base_width * sp_jitter))
 
                 curr_line_idx += 1

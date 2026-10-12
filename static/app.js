@@ -82,10 +82,10 @@ function initSettingsListeners() {
     const badge = document.getElementById("jitter-val");
     slider.addEventListener("input", () => {
         const val = parseFloat(slider.value);
-        if (val === 0) badge.textContent = "0.0 (Robotic Neat)";
-        else if (val <= 0.8) badge.textContent = `${val.toFixed(1)} (Neat Hand)`;
-        else if (val <= 1.2) badge.textContent = `${val.toFixed(1)} (Natural Student)`;
-        else badge.textContent = `${val.toFixed(1)} (Casual / Organic)`;
+        if (val === 0) badge.textContent = "0.0 (Uniform lines)";
+        else if (val < 1.5) badge.textContent = val.toFixed(1) + " (Subtle shifts)";
+        else if (val < 3.0) badge.textContent = val.toFixed(1) + " (Natural shifts)";
+        else badge.textContent = val.toFixed(1) + " (Uneven lines)";
     });
 
     // Auto-update subject header when changing AI subject
