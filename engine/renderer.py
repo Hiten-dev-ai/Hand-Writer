@@ -24,6 +24,7 @@ FONT_MAP = {
     "bad_script": os.path.join(FONTS_DIR, "BadScript-Regular.ttf"),
     "indie_flower": os.path.join(FONTS_DIR, "IndieFlower.ttf"),
     "dekko": os.path.join(FONTS_DIR, "Dekko.ttf"),
+    "architects": os.path.join(FONTS_DIR, "ArchitectsDaughter.ttf"),
     "ritviks": os.path.join(FONTS_DIR, "RitviksHandwriting.ttf"),
     "reenie": os.path.join(FONTS_DIR, "ReenieBeanie.ttf"),
     "dawning": os.path.join(FONTS_DIR, "DawningofaNewDay.ttf"),
@@ -142,14 +143,33 @@ class HandwritingRenderer:
             font,
         )
 
-    def _font_for_char(self, char: str, font: ImageFont.FreeTypeFont) -> ImageFont.FreeTypeFont:
+    def _font_for_char(
+        self,
+        char: str,
+        font: ImageFont.FreeTypeFont,
+        occurrence: int = 0,
+        char_index: int = 0,
+        is_dup: bool = False,
+    ) -> ImageFont.FreeTypeFont:
         if self._is_student_cursive(font) or self._is_dawning(font):
             if char.isupper():
                 cap_size = int(round(font.size * 0.70))
-                return self._font_at(FONT_MAP["indie_flower"], cap_size)
+                cap_pool = [
+                    FONT_MAP["indie_flower"],
+                    FONT_MAP.get("architects", FONT_MAP["indie_flower"]),
+                    FONT_MAP["bad_script"],
+                ]
+                idx = (occurrence + char_index + (1 if is_dup else 0)) % len(cap_pool)
+                return self._font_at(cap_pool[idx], cap_size)
             if char.isdigit():
                 num_size = int(round(font.size * 0.70))
-                return self._font_at(FONT_MAP["indie_flower"], num_size)
+                num_pool = [
+                    FONT_MAP["indie_flower"],
+                    FONT_MAP.get("architects", FONT_MAP["indie_flower"]),
+                    FONT_MAP["bad_script"],
+                ]
+                idx = (occurrence + char_index + (1 if is_dup else 0)) % len(num_pool)
+                return self._font_at(num_pool[idx], num_size)
             if char in "{}[];":
                 return self._font_at(FONT_MAP["kalam"], int(font.size * 0.85))
             if char == "|":
@@ -348,16 +368,21 @@ class HandwritingRenderer:
         if key not in self._line_styles:
             rng = random.Random(self._line_style_seed + page_idx * 1_000_003 + line_idx * 7_919)
             amount = min(1.0, self.jitter_level / 4.0)
+            # Inconsistent line spacing: human lines vary in vertical distance
+            line_gap = rng.uniform(-6.0, 14.0) * amount
+            # Line angle offset: 1, 2, 3 degrees max natural tilt across the line
+            angle = rng.uniform(-1.2, 1.8) * amount
             self._line_styles[key] = {
                 "scale": 1.0,
                 "spacing": 1.0 + rng.uniform(-0.025, 0.025) * amount,
                 "baseline": rng.uniform(-4.0, 4.0) * amount,
-                "line_gap": rng.uniform(-2.0, 2.0) * amount,
+                "line_gap": line_gap,
                 "indent": rng.uniform(-8.0, 12.0) * amount,
                 "slant": (
                     0.12 + rng.uniform(-0.035, 0.035) * amount
                     if self.font_key == "ink_free" else 0.0
                 ),
+                "angle": angle,
             }
         return self._line_styles[key]
 
@@ -595,6 +620,7 @@ class HandwritingRenderer:
         slant: float = 0.0,
         word_shape_scale: Tuple[float, float] = (1.0, 1.0),
         rotation: float = 0.0,
+        occurrence: int = 0,
     ) -> Image.Image:
         """
         Synthesize authentic student handwriting matching casual cursive-print penmanship:
@@ -624,10 +650,12 @@ class HandwritingRenderer:
         base_y = pad + ascent
 
         char_data = []
-        overlap = -int(round(font.size * 0.03))
+        tracking_var = ((occurrence % 3) - 1) * 0.008
+        overlap = -int(round(font.size * (0.03 + tracking_var)))
 
         for i, c in enumerate(char_list):
-            f = self._font_for_char(c, font)
+            is_consecutive_dup = (i > 0 and c.lower() == char_list[i - 1].lower())
+            f = self._font_for_char(c, font, occurrence=occurrence, char_index=i, is_dup=is_consecutive_dup)
             b = f.getbbox(c, anchor="ls")
             if not b:
                 adv = int(f.getlength(c)) or 16
@@ -652,8 +680,18 @@ class HandwritingRenderer:
 
                 freq_x = random.uniform(0.06, 0.12)
                 freq_y = random.uniform(0.06, 0.12)
-                amp_x = random.uniform(0.35, 1.1) * jitter_mult
-                amp_y = random.uniform(0.25, 0.75) * jitter_mult
+                if is_consecutive_dup:
+                    amp_x = random.uniform(1.8, 3.0) * jitter_mult
+                    amp_y = random.uniform(1.2, 2.4) * jitter_mult
+                    slant_shear = random.uniform(-0.08, -0.03) if random.random() < 0.5 else random.uniform(0.04, 0.09)
+                    c_rot_base = random.uniform(-2.5, 2.5) * jitter_mult
+                    c_drift_base = random.uniform(-2.2, 2.2) * jitter_mult
+                else:
+                    amp_x = random.uniform(0.9, 2.2) * jitter_mult
+                    amp_y = random.uniform(0.5, 1.6) * jitter_mult
+                    slant_shear = random.uniform(-0.05, 0.06) * jitter_mult
+                    c_rot_base = random.uniform(-1.6, 1.6) * jitter_mult
+                    c_drift_base = random.uniform(-1.2, 1.2) * jitter_mult
                 phase_x = random.uniform(0, 6.28)
                 phase_y = random.uniform(0, 6.28)
 
@@ -698,14 +736,14 @@ class HandwritingRenderer:
                 c_im.putalpha(Image.fromarray(final_alpha))
                 tile = c_im
 
-            c_rot = random.uniform(-1.2, 1.2) * jitter_mult
+            c_rot = c_rot_base if 'c_rot_base' in locals() else random.uniform(-1.5, 1.5) * jitter_mult
             if abs(c_rot) > 0.1:
                 orig_w, orig_h = tile.size
                 tile = tile.rotate(c_rot, resample=Image.Resampling.BILINEAR, expand=True)
                 patch_base_x += (tile.width - orig_w) / 2.0
                 patch_base_y += (tile.height - orig_h) / 2.0
 
-            c_drift = random.uniform(-0.9, 0.9) * jitter_mult
+            c_drift = c_drift_base if 'c_drift_base' in locals() else random.uniform(-1.2, 1.2) * jitter_mult
 
             if c.islower() and i < len(char_list) - 1 and char_list[i + 1].islower():
                 step = adv + overlap
@@ -941,11 +979,12 @@ class HandwritingRenderer:
         slant: float = 0.0,
         word_shape_scale: Tuple[float, float] = (1.0, 1.0),
         rotation: float = 0.0,
+        occurrence: int = 0,
     ) -> Image.Image:
         """Render a word with organic handwriting variation, hybrid lettering, and micro-rotation."""
         if self._is_student_cursive(font):
             return self._synthesize_word_connected(
-                word, font, ink_color, is_strikethrough, scale_factor, slant, word_shape_scale, rotation
+                word, font, ink_color, is_strikethrough, scale_factor, slant, word_shape_scale, rotation, occurrence
             )
 
         if self._is_reenie(font):
