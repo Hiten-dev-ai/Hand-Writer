@@ -153,11 +153,11 @@ class HandwritingRenderer:
     ) -> ImageFont.FreeTypeFont:
         if self._is_student_cursive(font) or self._is_dawning(font):
             if char.isupper():
-                cap_size = int(round(font.size * 0.78))
-                return self._font_at(FONT_MAP["bad_script"], cap_size)
+                cap_size = int(round(font.size * 0.74))
+                return self._font_at(FONT_MAP["caveat"], cap_size)
             if char.isdigit():
-                num_size = int(round(font.size * 0.78))
-                return self._font_at(FONT_MAP["bad_script"], num_size)
+                num_size = int(round(font.size * 0.74))
+                return self._font_at(FONT_MAP["caveat"], num_size)
             if char in "{}[];":
                 return self._font_at(FONT_MAP["kalam"], int(font.size * 0.85))
             if char == "|":
