@@ -6,9 +6,9 @@
 | Derived operation | Expression using basic operations |
 | --- | --- |
 | Set Intersection | R ∩ S = R - (R - S) |
-| Theta Join | R ⋈_θ S = σ_θ (R × S) |
-| Natural Join | R ⋈ S = π_L (σ_c (R × S)) |
-| Division | R ÷ S = π_X(R) - π_X((π_X(R) × S) - R) |
+| Theta Join | R ⋈θ S = σθ (R × S) |
+| Natural Join | R ⋈ S = πL (σc (R × S)) |
+| Division | R ÷ S = πX(R) - πX((πX(R) × S) - R) |
 
 ```diagram
 type: venn
@@ -26,10 +26,10 @@ REGISTRATION (StudentID, StudentName, CourseID, CourseName, InstructorID, Instru
 
 The functional dependencies holding on this relation are:
 
-StudentID -> StudentName
-CourseID -> CourseName, InstructorID
-InstructorID -> InstructorName
-(StudentID, CourseID) -> Grade
+StudentID → StudentName
+CourseID → CourseName, InstructorID
+InstructorID → InstructorName
+(StudentID, CourseID) → Grade
 
 The candidate key is the composite attribute pair (StudentID, CourseID), which uniquely identifies a student's final grade in a specific course.
 
@@ -39,7 +39,7 @@ STUDENT (StudentID, StudentName)
 COURSE_TEMP (CourseID, CourseName, InstructorID, InstructorName)
 ENROLLMENT (StudentID, CourseID, Grade)
 
-In 3NF, no non-prime attribute should be transitively dependent on a candidate key. In COURSE_TEMP, CourseID determines InstructorID, which in turn determines InstructorName. This introduces a transitive dependency CourseID -> InstructorName. Decomposing into 3NF yields:
+In 3NF, no non-prime attribute should be transitively dependent on a candidate key. In COURSE_TEMP, CourseID determines InstructorID, which in turn determines InstructorName. This introduces a transitive dependency CourseID → InstructorName. Decomposing into 3NF yields:
 
 STUDENT (StudentID, StudentName)
 INSTRUCTOR (InstructorID, InstructorName)
@@ -81,9 +81,9 @@ To model student course registrations without loss or duplication, we recognize 
 We design a normalized schema with a junction relation ENROLLMENT having composite primary key (StudentID, CourseID).
 
 The functional dependencies are:
-StudentID -> Name, Major
-CourseID -> CourseName
-(StudentID, CourseID) -> Enrollment facts
+StudentID → Name, Major
+CourseID → CourseName
+(StudentID, CourseID) → Enrollment facts
 
 The decomposed 3NF schema tables are:
 STUDENT (StudentID, Name, Major) [Key: StudentID]

@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 FONTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
 
 FONT_MAP = {
-    "student_cursive": os.path.join(FONTS_DIR, "Caveat-Regular.ttf"),
+    "student_cursive": os.path.join(FONTS_DIR, "DawningofaNewDay.ttf"),
     "playwrite_cursive": os.path.join(FONTS_DIR, "PlaywriteIN-Ballpoint.ttf"),
     "ink_free": os.path.join(FONTS_DIR, "Inkfree.ttf"),
     "kalam": os.path.join(FONTS_DIR, "Kalam-Regular.ttf"),
@@ -141,6 +141,32 @@ class HandwritingRenderer:
         )
 
     def _font_for_char(self, char: str, font: ImageFont.FreeTypeFont) -> ImageFont.FreeTypeFont:
+        if self._is_student_cursive(font) or self._is_dawning(font):
+            if char.isupper():
+                return self._font_at(FONT_MAP["bad_script"], font.size)
+            if char.isdigit():
+                return self._font_at(FONT_MAP["bad_script"], font.size)
+            if char in "{}[];":
+                return self._font_at(FONT_MAP["kalam"], int(font.size * 0.90))
+            if char == "|":
+                sym_path = "C:/Windows/Fonts/seguisym.ttf"
+                if os.path.isfile(sym_path):
+                    return self._font_at(sym_path, font.size)
+                return self._font_at(FONT_MAP["segoe_print"], font.size)
+            if char in "∩∪⋈∃":
+                sym_path = "C:/Windows/Fonts/seguisym.ttf"
+                if os.path.isfile(sym_path):
+                    return self._font_at(sym_path, font.size)
+                return self._font_at(FONT_MAP["segoe_print"], font.size)
+            if char in "σπθ÷×→←":
+                return self._font_at(FONT_MAP["segoe_print"], font.size)
+            if self._font_supports_character(font, char):
+                return font
+            for candidate in self._font_candidates(font):
+                if self._font_supports_character(candidate, char):
+                    return candidate
+            return font
+
         if self._font_supports_character(font, char):
             return font
         for candidate in self._font_candidates(font):

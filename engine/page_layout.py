@@ -336,7 +336,7 @@ class PageLayout:
         kind = block['type']
         heading = kind in {'heading1', 'heading2'}
         font = self.r.font_heading if heading else self.r.font_main
-        text = block.get('text', '')
+        text = block.get('text', '').replace(' -> ', ' → ').replace(' <- ', ' ← ')
         margin_tag = block.get('margin_tag', '')
         if margin_tag and not self.r.has_top_left_guides:
             text = margin_tag + ' ' + text
