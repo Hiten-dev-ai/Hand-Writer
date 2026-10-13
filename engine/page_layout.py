@@ -321,16 +321,7 @@ class PageLayout:
         return x
 
     def word_shape_scale(self, word):
-        key = re.sub(r'^\W+|\W+$', '', word, flags=re.UNICODE).casefold()
-        if not key:
-            return (1.0, 1.0)
-        occurrence = self.word_occurrences.get(key, 0)
-        self.word_occurrences[key] = occurrence + 1
-        if key not in self.repeated_words:
-            return (1.0, 1.0)
-        variants = ((.99, 1.01), (1.01, .99))
-        offset = sum(ord(char) for char in key) % len(variants)
-        return variants[(occurrence + offset) % len(variants)]
+        return (1.0, 1.0)
 
     def paragraph(self, block):
         kind = block['type']
@@ -348,12 +339,16 @@ class PageLayout:
             self.reserve(height)
             style = self.r._get_line_style(len(self.pages) - 1, self.line)
             scale = style['scale']
-            x = self.r.left_margin_x + style['indent']
+            line_w = self.width(line, font, scale)
+            if kind == 'heading1':
+                x = (self.r.left_margin_x + self.r.right_margin_x - line_w) / 2.0
+            else:
+                x = self.r.left_margin_x + style['indent']
             baseline = self.y + ascent * scale + style['baseline']
             if margin_tag and self.r.has_top_left_guides and i == 0:
                 margin_font = self.r.font_margin
                 tag_width = self.r._measure_word_width(margin_tag, margin_font, style['slant']) * scale
-                tag_x = self.r.left_guide_x - tag_width - 15
+                tag_x = (self.r.left_guide_x - tag_width) / 2.0
                 patch = self.r._render_word(
                     margin_tag, margin_font, self.r._get_ink_rgb('body'),
                     scale_factor=scale, slant=style['slant'],
@@ -365,7 +360,9 @@ class PageLayout:
                 x += 35
             end = self.write_line(line, font, x, baseline, scale, style['spacing'], 'heading' if heading else 'body')
             if heading and i == len(lines) - 1:
-                self.draw_hand_line((x + 10, baseline + 16), (min(end + 8, self.r.right_margin_x), baseline + 18), width=3)
+                start_ux = x + 10
+                end_ux = min(x + line_w + 8 if kind == 'heading1' else end + 8, self.r.right_margin_x)
+                self.draw_hand_line((start_ux, baseline + 16), (end_ux, baseline + 18), width=3)
             self.y += height + style['line_gap']
         self.y += 24 if heading else 16
 

@@ -22,6 +22,8 @@ FONT_MAP = {
     "segoe_print": os.path.join(FONTS_DIR, "segoepr.ttf"),
     "segoe_script": os.path.join(FONTS_DIR, "segoesc.ttf"),
     "bad_script": os.path.join(FONTS_DIR, "BadScript-Regular.ttf"),
+    "indie_flower": os.path.join(FONTS_DIR, "IndieFlower.ttf"),
+    "dekko": os.path.join(FONTS_DIR, "Dekko.ttf"),
     "ritviks": os.path.join(FONTS_DIR, "RitviksHandwriting.ttf"),
     "reenie": os.path.join(FONTS_DIR, "ReenieBeanie.ttf"),
     "dawning": os.path.join(FONTS_DIR, "DawningofaNewDay.ttf"),
@@ -143,11 +145,13 @@ class HandwritingRenderer:
     def _font_for_char(self, char: str, font: ImageFont.FreeTypeFont) -> ImageFont.FreeTypeFont:
         if self._is_student_cursive(font) or self._is_dawning(font):
             if char.isupper():
-                return self._font_at(FONT_MAP["bad_script"], font.size)
+                cap_size = int(round(font.size * 0.70))
+                return self._font_at(FONT_MAP["indie_flower"], cap_size)
             if char.isdigit():
-                return self._font_at(FONT_MAP["bad_script"], font.size)
+                num_size = int(round(font.size * 0.70))
+                return self._font_at(FONT_MAP["indie_flower"], num_size)
             if char in "{}[];":
-                return self._font_at(FONT_MAP["kalam"], int(font.size * 0.90))
+                return self._font_at(FONT_MAP["kalam"], int(font.size * 0.85))
             if char == "|":
                 sym_path = "C:/Windows/Fonts/seguisym.ttf"
                 if os.path.isfile(sym_path):
@@ -345,11 +349,11 @@ class HandwritingRenderer:
             rng = random.Random(self._line_style_seed + page_idx * 1_000_003 + line_idx * 7_919)
             amount = min(1.0, self.jitter_level / 4.0)
             self._line_styles[key] = {
-                "scale": 1.0 + rng.uniform(-0.055, 0.06) * amount,
-                "spacing": 1.0 + rng.uniform(-0.035, 0.035) * amount,
-                "baseline": rng.uniform(-5.0, 5.0) * amount,
+                "scale": 1.0,
+                "spacing": 1.0 + rng.uniform(-0.025, 0.025) * amount,
+                "baseline": rng.uniform(-4.0, 4.0) * amount,
                 "line_gap": rng.uniform(-2.0, 2.0) * amount,
-                "indent": rng.uniform(-9.0, 15.0) * amount,
+                "indent": rng.uniform(-8.0, 12.0) * amount,
                 "slant": (
                     0.12 + rng.uniform(-0.035, 0.035) * amount
                     if self.font_key == "ink_free" else 0.0
@@ -466,44 +470,36 @@ class HandwritingRenderer:
                 draw.line([(self.left_guide_x, 0), (self.left_guide_x, self.height)], fill=(0, 0, 0), width=2)
                 draw.line([(0, self.top_guide_y), (self.width, self.top_guide_y)], fill=(0, 0, 0), width=2)
                 if page_num == 1:
-                    header_size = max(1, round(self.font_size * 0.52))
-                    header_font = ImageFont.truetype(self.font_path, header_size)
+                    header_size = max(1, round(self.font_size * 0.80))
+                    header_font = ImageFont.truetype(
+                        FONT_MAP.get("indie_flower", self.font_path), header_size
+                    )
                     header_ink = self._get_ink_rgb("body")
                     if self.date_text:
-                        date_size = max(1, round(self.font_size * 0.52))
-                        date_font = self._font_for_text(self.date_text, self._number_font(date_size))
+                        date_size = max(1, round(self.font_size * 0.78))
+                        date_font = ImageFont.truetype(
+                            FONT_MAP.get("indie_flower", self.font_path), date_size
+                        )
                         date_bounds = self._text_bbox(self.date_text, date_font)
-                        max_date_width = self.left_guide_x - 40
-                        while date_bounds[2] - date_bounds[0] > max_date_width and date_size > 1:
-                            date_size -= 1
-                            date_font = self._font_for_text(self.date_text, self._number_font(date_size))
-                            date_bounds = self._text_bbox(self.date_text, date_font)
                         date_width = date_bounds[2] - date_bounds[0]
+                        date_height = date_bounds[3] - date_bounds[1]
                         date_x = (self.left_guide_x - date_width) / 2 - date_bounds[0]
+                        date_y = (self.top_guide_y - date_height) / 2 - date_bounds[1]
                         self._draw_text_with_fallback(
                             draw, self.date_text, date_font, header_ink,
-                            (round(date_x), self.top_guide_y - 20 - date_bounds[3]), date_bounds,
+                            (round(date_x), round(date_y)), date_bounds,
                         )
                     header_entries = []
                     for line in (self.student_name, self.student_class, self.student_id):
                         if not line:
                             continue
-                        if self._is_student_cursive() or self._is_reenie():
-                            line_font = header_font
-                        elif line == self.student_class:
-                            line_font = ImageFont.truetype(
-                                FONT_MAP["ink_free"], max(1, round(header_font.size * 0.85))
-                            )
-                        elif line == self.student_id and line.isdigit():
-                            line_font = self._number_font(max(1, round(header_font.size * 0.85)))
-                        else:
-                            line_font = self._font_for_text(line, header_font)
+                        line_font = header_font
                         bounds = self._text_bbox(line, line_font)
                         header_entries.append((line, line_font, bounds))
 
                     header_width = max((bounds[2] - bounds[0] for _, _, bounds in header_entries), default=0)
                     header_left = self.width - 120 - header_width
-                    row_spacing = max(68, round(header_font.size * 1.25))
+                    row_spacing = max(65, round(header_font.size * 1.22))
                     total_header_h = len(header_entries) * row_spacing
                     visible_top = max(25, (self.top_guide_y - total_header_h) // 2)
                     for line, line_font, bounds in header_entries:

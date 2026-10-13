@@ -1,5 +1,5 @@
-# Database Management Systems
-## Assignment - 3
+# Assignment - 3
+## Database Management Systems
 
 1) Relational algebra applies operations to relations to produce new relations. Its fundamental operations are Selection, Projection, Union, Set Difference, Cartesian Product, and Rename. Derived operations are defined in terms of these basic operations for convenience and expressive power.
 
