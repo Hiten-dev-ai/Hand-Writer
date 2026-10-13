@@ -13,6 +13,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 FONTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
 
 FONT_MAP = {
+    "student_cursive": os.path.join(FONTS_DIR, "Caveat-Regular.ttf"),
+    "playwrite_cursive": os.path.join(FONTS_DIR, "PlaywriteIN-Ballpoint.ttf"),
     "ink_free": os.path.join(FONTS_DIR, "Inkfree.ttf"),
     "kalam": os.path.join(FONTS_DIR, "Kalam-Regular.ttf"),
     "caveat": os.path.join(FONTS_DIR, "Caveat-Regular.ttf"),
@@ -37,11 +39,11 @@ INK_PRESETS = {
 class HandwritingRenderer:
     def __init__(
         self,
-        font_key: str = "reenie",
+        font_key: str = "student_cursive",
         paper_style: str = "top_left_guides",
         ink_style: str = "classic_black",
         heading_ink: str = "same",
-        font_size: int = 115,
+        font_size: int = 72,
         jitter_level: float = 2.5,
         dpi: int = 300,
         date_text: str = "",
@@ -50,8 +52,8 @@ class HandwritingRenderer:
         student_id: str = "",
         student_class: str = "",
     ):
-        self.font_key = font_key if font_key in FONT_MAP else "reenie"
-        self.font_path = FONT_MAP.get(self.font_key, FONT_MAP["reenie"])
+        self.font_key = font_key if font_key in FONT_MAP else "student_cursive"
+        self.font_path = FONT_MAP.get(self.font_key, FONT_MAP["student_cursive"])
         self.paper_style = paper_style
         self.has_top_left_guides = paper_style in {"top_left_guides", "double_border"}
         self.left_guide_x = 240
@@ -79,7 +81,7 @@ class HandwritingRenderer:
         
         # Page layout metrics (at 300 DPI)
         base_line_spacing = 152 if self.has_top_left_guides else 126
-        self.line_spacing = round(base_line_spacing * font_size / 130)
+        self.line_spacing = max(96, round(base_line_spacing * font_size / 98))
         if self.has_top_left_guides:
             self.top_margin_y = 380
             self.left_margin_x = 350
@@ -115,6 +117,8 @@ class HandwritingRenderer:
 
     def _number_font(self, size: int) -> ImageFont.FreeTypeFont:
         """Use clear, regular handwritten numerals at the requested text size."""
+        if self._is_student_cursive():
+            return self._font_at(FONT_MAP["student_cursive"], size)
         if self._is_reenie():
             return self._font_at(FONT_MAP["reenie"], size)
         if size not in self._number_fonts:
@@ -327,6 +331,11 @@ class HandwritingRenderer:
             }
         return self._line_styles[key]
 
+    def _is_student_cursive(self, font: Optional[ImageFont.FreeTypeFont] = None) -> bool:
+        if font is None:
+            return self.font_key == "student_cursive"
+        return self.font_key == "student_cursive" and self._font_path_key(font.path) == self._font_path_key(self.font_path)
+
     def _is_dawning(self, font: Optional[ImageFont.FreeTypeFont] = None) -> bool:
         if font is None:
             return self.font_key == "dawning"
@@ -383,6 +392,11 @@ class HandwritingRenderer:
         scale_factor: float,
     ) -> float:
         """Return a word patch's baseline so every word can share its line baseline."""
+        if self._is_student_cursive(font):
+            pad = 24
+            ascent = int(font.size * 0.82)
+            return (pad + ascent) * scale_factor
+
         if self._is_dawning(font):
             pad = 24
             parts = self._segment_dawning_word(word)
@@ -448,7 +462,7 @@ class HandwritingRenderer:
                     for line in (self.student_name, self.student_class, self.student_id):
                         if not line:
                             continue
-                        if self._is_reenie():
+                        if self._is_student_cursive() or self._is_reenie():
                             line_font = header_font
                         elif line == self.student_class:
                             line_font = ImageFont.truetype(
@@ -548,6 +562,183 @@ class HandwritingRenderer:
                 )
 
         return paper
+
+    def _synthesize_word_connected(
+        self,
+        word: str,
+        font: ImageFont.FreeTypeFont,
+        ink_color: Tuple[int, int, int],
+        is_strikethrough: bool = False,
+        scale_factor: float = 1.0,
+        slant: float = 0.0,
+        word_shape_scale: Tuple[float, float] = (1.0, 1.0),
+        rotation: float = 0.0,
+    ) -> Image.Image:
+        """
+        Synthesize authentic student handwriting matching casual cursive-print penmanship:
+        - Non-rigid 2D elastic coordinate displacement per character (high temperature)
+        - Ballpoint pen ink pressure variation and micro-fiber absorption
+        - Contextual tracking and micro-baseline wandering
+        - Universal math and symbol fallback (relational algebra, calculus, Greek)
+        """
+        char_list = list(word)
+        if not char_list:
+            blank = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+            blank.info["baseline_offset"] = 0
+            return blank
+
+        pad = 24
+        jitter_mult = self.jitter_level / 2.2
+
+        if ink_color in ((0, 0, 0), (10, 10, 10)):
+            base_r = random.randint(18, 26)
+            base_g = random.randint(18, 26)
+            base_b = random.randint(22, 30)
+        else:
+            base_r, base_g, base_b = ink_color
+
+        ascent = int(font.size * 0.82)
+        descent = int(font.size * 0.38)
+        base_y = pad + ascent
+
+        char_data = []
+        overlap = -int(round(font.size * 0.03))
+
+        for i, c in enumerate(char_list):
+            f = self._font_for_char(c, font)
+            b = f.getbbox(c, anchor="ls")
+            if not b:
+                adv = int(f.getlength(c)) or 16
+                char_data.append((None, adv, 0.0, 0.0, 0.0))
+                continue
+
+            adv = int(f.getlength(c))
+            tile_pad = 16
+            cw = max(1, b[2] - b[0] + tile_pad * 2)
+            ch = max(1, b[3] - b[1] + tile_pad * 2)
+            patch_base_x = float(tile_pad - b[0])
+            patch_base_y = float(tile_pad - b[1])
+
+            tile = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            tdraw = ImageDraw.Draw(tile)
+            tdraw.text((round(patch_base_x), round(patch_base_y)), c, font=f, fill=(base_r, base_g, base_b, 255), anchor="ls")
+
+            alpha = np.array(tile.split()[3], dtype=np.float32)
+            if alpha.max() > 10:
+                H, W = alpha.shape
+                gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
+
+                freq_x = random.uniform(0.06, 0.12)
+                freq_y = random.uniform(0.06, 0.12)
+                amp_x = random.uniform(0.35, 1.1) * jitter_mult
+                amp_y = random.uniform(0.25, 0.75) * jitter_mult
+                phase_x = random.uniform(0, 6.28)
+                phase_y = random.uniform(0, 6.28)
+
+                dx = amp_x * np.sin(gy * freq_x + phase_x)
+                dy = amp_y * np.cos(gx * freq_y + phase_y)
+
+                slant_shear = random.uniform(-0.035, 0.045) * jitter_mult
+                dx += (gy - H / 2.0) * slant_shear
+
+                map_x = np.clip(gx - dx, 0, W - 1).astype(np.float32)
+                map_y = np.clip(gy - dy, 0, H - 1).astype(np.float32)
+
+                x0 = map_x.astype(np.int32)
+                y0 = map_y.astype(np.int32)
+                x1 = np.clip(x0 + 1, 0, W - 1)
+                y1 = np.clip(y0 + 1, 0, H - 1)
+
+                wx = map_x - x0
+                wy = map_y - y0
+
+                Ia = alpha[y0, x0]
+                Ib = alpha[y1, x0]
+                Ic = alpha[y0, x1]
+                Id = alpha[y1, x1]
+
+                p_alpha = (
+                    Ia * (1 - wx) * (1 - wy)
+                    + Ib * (1 - wx) * wy
+                    + Ic * wx * (1 - wy)
+                    + Id * wx * wy
+                )
+
+                pressure = random.uniform(0.91, 1.05)
+                noise = np.random.uniform(0.96, 1.04, size=(H, W)).astype(np.float32)
+                final_alpha = np.clip(p_alpha * pressure * noise, 0, 255).astype(np.uint8)
+
+                cr = int(np.clip(base_r + random.randint(-2, 2), 0, 255))
+                cg = int(np.clip(base_g + random.randint(-2, 2), 0, 255))
+                cb = int(np.clip(base_b + random.randint(-2, 2), 0, 255))
+
+                c_im = Image.new("RGBA", (W, H), (cr, cg, cb, 0))
+                c_im.putalpha(Image.fromarray(final_alpha))
+                tile = c_im
+
+            c_rot = random.uniform(-1.2, 1.2) * jitter_mult
+            if abs(c_rot) > 0.1:
+                orig_w, orig_h = tile.size
+                tile = tile.rotate(c_rot, resample=Image.Resampling.BILINEAR, expand=True)
+                patch_base_x += (tile.width - orig_w) / 2.0
+                patch_base_y += (tile.height - orig_h) / 2.0
+
+            c_drift = random.uniform(-0.9, 0.9) * jitter_mult
+
+            if c.islower() and i < len(char_list) - 1 and char_list[i + 1].islower():
+                step = adv + overlap
+            elif c in "(){}[];,.:=+-/*":
+                step = adv + 2
+            else:
+                step = adv
+            step = max(4, step)
+
+            char_data.append((tile, step, patch_base_x, patch_base_y, c_drift))
+
+        total_w = pad * 2 + sum(item[1] for item in char_data) + 24
+        total_h = pad * 2 + ascent + descent
+        word_strip = Image.new("RGBA", (max(1, total_w), max(1, total_h)), (0, 0, 0, 0))
+
+        cur_x = pad
+        for tile, step, pbx, pby, c_drift in char_data:
+            if tile is not None:
+                paste_x = int(round(cur_x - pbx))
+                paste_y = int(round(base_y - pby + c_drift))
+                word_strip.alpha_composite(tile, (paste_x, paste_y))
+            cur_x += step
+
+        real_w = max(1, cur_x + pad)
+        word_strip = word_strip.crop((0, 0, real_w, word_strip.height))
+
+        if is_strikethrough:
+            mid_y = base_y - ascent * 0.35
+            y_wobble = random.uniform(-3, 3)
+            pdraw = ImageDraw.Draw(word_strip)
+            pdraw.line(
+                [(pad - 6, mid_y + y_wobble), (word_strip.width - pad + 6, mid_y - y_wobble * 0.5)],
+                fill=(base_r, base_g, base_b, 255),
+                width=int(3 * max(1.0, self.jitter_level)),
+            )
+
+        if (
+            abs(scale_factor - 1.0) > 0.01
+            or abs(word_shape_scale[0] - 1.0) > 0.001
+            or abs(word_shape_scale[1] - 1.0) > 0.001
+        ):
+            new_w = max(1, int(word_strip.width * scale_factor * word_shape_scale[0]))
+            new_h = max(1, int(word_strip.height * scale_factor * word_shape_scale[1]))
+            word_strip = word_strip.resize((new_w, new_h), resample=Image.Resampling.BILINEAR)
+            base_y = base_y * scale_factor * word_shape_scale[1]
+
+        if abs(rotation) > 0.05:
+            rot_patch = word_strip.rotate(rotation, resample=Image.Resampling.BILINEAR, expand=True)
+            diff_y = base_y - word_strip.height / 2.0
+            rot_base_y = rot_patch.height / 2.0 + diff_y
+            word_strip = rot_patch
+            base_y = rot_base_y
+
+        word_strip.info["baseline_offset"] = base_y
+        return word_strip
 
     def _synthesize_word_reenie(
         self,
@@ -730,6 +921,11 @@ class HandwritingRenderer:
         rotation: float = 0.0,
     ) -> Image.Image:
         """Render a word with organic handwriting variation, hybrid lettering, and micro-rotation."""
+        if self._is_student_cursive(font):
+            return self._synthesize_word_connected(
+                word, font, ink_color, is_strikethrough, scale_factor, slant, word_shape_scale, rotation
+            )
+
         if self._is_reenie(font):
             return self._synthesize_word_reenie(
                 word, font, ink_color, is_strikethrough, scale_factor, slant, word_shape_scale, rotation
@@ -856,6 +1052,20 @@ class HandwritingRenderer:
         font: ImageFont.FreeTypeFont,
         slant: float = 0.0,
     ) -> int:
+        if self._is_student_cursive(font):
+            overlap = -int(round(font.size * 0.03))
+            cur_x = 0
+            for i, c in enumerate(word):
+                f = self._font_for_char(c, font)
+                adv = int(f.getlength(c))
+                if c.islower() and i < len(word) - 1 and word[i + 1].islower():
+                    cur_x += max(4, adv + overlap)
+                elif c in "(){}[];,.:=+-/*":
+                    cur_x += adv + 2
+                else:
+                    cur_x += adv
+            return max(1, cur_x)
+
         if self._is_dawning(font):
             parts = self._segment_dawning_word(word)
             f_bad = self._font_at(FONT_MAP["bad_script"], font.size)

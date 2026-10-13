@@ -4,6 +4,7 @@
 !/Input/dbms_assignment_3.md
 /Output/*
 !/Output/.gitkeep
+!/Output/dbms_assignment_3.pdf
 
 # Python runtime files
 __pycache__/

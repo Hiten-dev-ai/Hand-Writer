@@ -26,10 +26,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output PDF path; single inputs default to Output/<input-name>.pdf",
     )
     parser.add_argument(
-        "--font", "-f", type=str, default="reenie", choices=list(FONT_MAP.keys()),
-        help="Handwriting font style (default: reenie)",
+        "--font", "-f", type=str, default="student_cursive", choices=list(FONT_MAP.keys()),
+        help="Handwriting font style (default: student_cursive)",
     )
-    parser.add_argument("--font-size", type=int, default=115, help="Handwriting size (default: 115 pt); line spacing scales with it")
+    parser.add_argument("--font-size", type=int, default=72, help="Handwriting size (default: 72 pt); line spacing scales with it")
     parser.add_argument(
         "--paper", "-p", type=str, default="top_left_guides",
         choices=["ruled_margin", "ruled_plain", "grid", "blank", "top_left_guides", "double_border", "transparent_notebook"],
