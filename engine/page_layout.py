@@ -476,16 +476,24 @@ class PageLayout:
             prepared.append((cells, height))
         self.y += 20
 
+        # If the table header + at least 1 data row doesn't fit on the current page, start table on a fresh page
+        min_start_h = prepared[0][1] + (prepared[1][1] if len(prepared) > 1 else 0)
+        if self.y + min_start_h > self.r.bottom_margin_y and self.y > self.r.top_margin_y:
+            self.new_page()
+
         # Partition prepared rows into page chunks
         chunks = []
         curr_chunk = []
         curr_h = 0
+        limit_y = self.r.bottom_margin_y - self.y
+
         for item in prepared:
             row_h = item[1]
-            if curr_h > 0 and (self.y + curr_h + row_h > self.r.bottom_margin_y):
+            if curr_chunk and (curr_h + row_h > limit_y):
                 chunks.append(curr_chunk)
                 curr_chunk = [item]
                 curr_h = row_h
+                limit_y = self.r.bottom_margin_y - self.r.top_margin_y
             else:
                 curr_chunk.append(item)
                 curr_h += row_h

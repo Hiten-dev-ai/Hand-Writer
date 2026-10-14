@@ -2,9 +2,13 @@
 /Input/*
 !/Input/.gitkeep
 !/Input/dbms_assignment_3.md
+!/Input/dbms_assignment_4.md
+!/Input/dbms_assignment_5.md
 /Output/*
 !/Output/.gitkeep
 !/Output/dbms_assignment_3.pdf
+!/Output/dbms_assignment_4.pdf
+!/Output/dbms_assignment_5.pdf
 
 # Python runtime files
 __pycache__/
