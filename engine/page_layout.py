@@ -157,8 +157,52 @@ class PageLayout:
         return lines or ['']
 
     # Hand-drawn geometry primitives for authentic student diagrams
-    def draw_hand_line(self, start, end, width=3, color=(10, 10, 10, 255), overshoot=True, temperature=1.8):
-        """Draw a realistic hand stroke with multi-frequency tremor, natural arc, and corner overshoots."""
+    def draw_aa_polyline(self, points, width=1.5, color=(10, 10, 10, 255)):
+        """Rasterize a smooth, anti-aliased polyline onto the current page to eliminate pixelation."""
+        if len(points) < 2:
+            return
+
+        scale = 4
+        pad = max(12, int(width * 2) + 6)
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        min_x = max(0, int(min(xs)) - pad)
+        min_y = max(0, int(min(ys)) - pad)
+        max_x = min(self.page.width, int(max(xs)) + pad + 1)
+        max_y = min(self.page.height, int(max(ys)) + pad + 1)
+
+        w = max_x - min_x
+        h = max_y - min_y
+        if w <= 0 or h <= 0:
+            return
+
+        mask = Image.new('L', (w * scale, h * scale), 0)
+        mdraw = ImageDraw.Draw(mask)
+        scaled_pts = [((px - min_x) * scale, (py - min_y) * scale) for px, py in points]
+        swidth = max(1, int(round(width * scale)))
+        mdraw.line(scaled_pts, fill=255, width=swidth)
+
+        # Smooth round caps at the endpoints
+        cap_r = swidth / 2.0
+        mdraw.ellipse((scaled_pts[0][0] - cap_r, scaled_pts[0][1] - cap_r,
+                       scaled_pts[0][0] + cap_r, scaled_pts[0][1] + cap_r), fill=255)
+        mdraw.ellipse((scaled_pts[-1][0] - cap_r, scaled_pts[-1][1] - cap_r,
+                       scaled_pts[-1][0] + cap_r, scaled_pts[-1][1] + cap_r), fill=255)
+
+        smooth_mask = mask.resize((w, h), Image.Resampling.LANCZOS)
+
+        r_col, g_col, b_col = color[:3]
+        alpha = color[3] if len(color) > 3 else 255
+        if alpha < 255:
+            m_arr = np.array(smooth_mask, dtype=np.float32) * (alpha / 255.0)
+            smooth_mask = Image.fromarray(m_arr.astype(np.uint8))
+
+        stroke_layer = Image.new('RGBA', (w, h), (r_col, g_col, b_col, 0))
+        stroke_layer.putalpha(smooth_mask)
+        self.page.alpha_composite(stroke_layer, (min_x, min_y))
+
+    def draw_hand_line(self, start, end, width=1.5, color=(10, 10, 10, 255), overshoot=True, temperature=0.45):
+        """Draw an anti-aliased realistic hand stroke with subtle organic bow, micro-tremor, and gentle corner overshoots."""
         x1, y1 = start
         x2, y2 = end
         dx = x2 - x1
@@ -172,8 +216,8 @@ class PageLayout:
         nx = -uy
         ny = ux
 
-        start_overshoot = (self.geometry_rng.uniform(4.0, 11.0) * temperature) if overshoot else 0.0
-        end_overshoot = (self.geometry_rng.uniform(4.0, 12.0) * temperature) if overshoot else 0.0
+        start_overshoot = (self.geometry_rng.uniform(1.2, 2.8) * temperature) if overshoot else 0.0
+        end_overshoot = (self.geometry_rng.uniform(1.2, 2.8) * temperature) if overshoot else 0.0
 
         p_start_x = x1 - ux * start_overshoot
         p_start_y = y1 - uy * start_overshoot
@@ -181,11 +225,11 @@ class PageLayout:
         p_end_y = y2 + uy * end_overshoot
 
         full_dist = dist + start_overshoot + end_overshoot
-        steps = max(12, int(full_dist / 10))
+        steps = max(10, int(full_dist / 14))
 
-        bow_height = self.geometry_rng.uniform(-4.5, 4.5) * (temperature * 0.75)
-        freq1 = self.geometry_rng.uniform(1.2, 2.5)
-        freq2 = self.geometry_rng.uniform(3.5, 6.0)
+        bow_height = self.geometry_rng.uniform(-0.8, 0.8) * (temperature * 0.7)
+        freq1 = self.geometry_rng.uniform(1.2, 2.2)
+        freq2 = self.geometry_rng.uniform(3.0, 5.0)
         phase1 = self.geometry_rng.uniform(0, math.tau)
         phase2 = self.geometry_rng.uniform(0, math.tau)
 
@@ -193,8 +237,8 @@ class PageLayout:
         for i in range(steps + 1):
             t = i / float(steps)
             bow = 4.0 * t * (1.0 - t) * bow_height
-            tremor = (math.sin(t * freq1 * math.pi + phase1) * 1.8 +
-                      math.sin(t * freq2 * math.pi + phase2) * 0.9) * temperature
+            tremor = (math.sin(t * freq1 * math.pi + phase1) * 0.5 +
+                      math.sin(t * freq2 * math.pi + phase2) * 0.25) * temperature
             damping = math.sin(t * math.pi) ** 0.5
             total_offset = bow + tremor * damping
 
@@ -202,11 +246,11 @@ class PageLayout:
             curr_y = p_start_y + t * (p_end_y - p_start_y) + ny * total_offset
             points.append((curr_x, curr_y))
 
-        ImageDraw.Draw(self.page).line(points, fill=color, width=width)
+        self.draw_aa_polyline(points, width=width, color=color)
 
-    def draw_hand_box(self, x, y, w, h, width=3, color=(10, 10, 10, 255), temperature=2.0):
-        """Draw a hand-drawn box with 4 independent strokes, slight micro-tilt, and corner overshoots."""
-        tilt = self.geometry_rng.uniform(-0.012, 0.015) * temperature
+    def draw_hand_box(self, x, y, w, h, width=1.5, color=(10, 10, 10, 255), temperature=0.45):
+        """Draw a hand-drawn box with 4 independent strokes, slight micro-tilt, and subtle corner touches."""
+        tilt = self.geometry_rng.uniform(-0.002, 0.003) * temperature
         p1 = (x, y)
         p2 = (x + w, y + w * tilt)
         p3 = (x + w, y + h + w * tilt)
@@ -216,7 +260,7 @@ class PageLayout:
         self.draw_hand_line(p3, p4, width=width, color=color, overshoot=True, temperature=temperature)
         self.draw_hand_line(p4, p1, width=width, color=color, overshoot=True, temperature=temperature)
 
-    def draw_hand_arrow(self, start, end, width=3, barb_len=28, color=(10, 10, 10, 255), direction='forward', temperature=2.0):
+    def draw_hand_arrow(self, start, end, width=1.5, barb_len=20, color=(10, 10, 10, 255), direction='forward', temperature=0.45):
         """Draw an authentic handwritten arrow with organic curved shaft and hand-sketched arrowheads."""
         x1, y1 = start
         x2, y2 = end
@@ -228,40 +272,37 @@ class PageLayout:
 
         if direction in ('forward', 'both'):
             tip_x, tip_y = x2, y2
-            angle1 = angle + math.pi - math.radians(self.geometry_rng.uniform(22, 32))
-            angle2 = angle + math.pi + math.radians(self.geometry_rng.uniform(22, 32))
-            len1 = barb_len * self.geometry_rng.uniform(0.85, 1.15)
-            len2 = barb_len * self.geometry_rng.uniform(0.85, 1.15)
+            angle1 = angle + math.pi - math.radians(self.geometry_rng.uniform(22, 30))
+            angle2 = angle + math.pi + math.radians(self.geometry_rng.uniform(22, 30))
+            len1 = barb_len * self.geometry_rng.uniform(0.90, 1.10)
+            len2 = barb_len * self.geometry_rng.uniform(0.90, 1.10)
             b1 = (tip_x + math.cos(angle1) * len1, tip_y + math.sin(angle1) * len1)
             b2 = (tip_x + math.cos(angle2) * len2, tip_y + math.sin(angle2) * len2)
             self.draw_hand_line((tip_x, tip_y), b1, width=width, color=color, overshoot=False, temperature=temperature)
             self.draw_hand_line((tip_x, tip_y), b2, width=width, color=color, overshoot=False, temperature=temperature)
-            if self.geometry_rng.random() < 0.6:
-                mid_barb = (tip_x + math.cos(angle + math.pi) * (barb_len * 0.4), tip_y + math.sin(angle + math.pi) * (barb_len * 0.4))
-                self.draw_hand_line((tip_x, tip_y), mid_barb, width=max(1, width - 1), color=color, overshoot=False, temperature=temperature)
 
         if direction in ('backward', 'both'):
             tip_x, tip_y = x1, y1
-            angle1 = angle - math.radians(self.geometry_rng.uniform(22, 32))
-            angle2 = angle + math.radians(self.geometry_rng.uniform(22, 32))
-            len1 = barb_len * self.geometry_rng.uniform(0.85, 1.15)
-            len2 = barb_len * self.geometry_rng.uniform(0.85, 1.15)
+            angle1 = angle - math.radians(self.geometry_rng.uniform(22, 30))
+            angle2 = angle + math.radians(self.geometry_rng.uniform(22, 30))
+            len1 = barb_len * self.geometry_rng.uniform(0.90, 1.10)
+            len2 = barb_len * self.geometry_rng.uniform(0.90, 1.10)
             b1 = (tip_x + math.cos(angle1) * len1, tip_y + math.sin(angle1) * len1)
             b2 = (tip_x + math.cos(angle2) * len2, tip_y + math.sin(angle2) * len2)
             self.draw_hand_line((tip_x, tip_y), b1, width=width, color=color, overshoot=False, temperature=temperature)
             self.draw_hand_line((tip_x, tip_y), b2, width=width, color=color, overshoot=False, temperature=temperature)
 
-    def draw_hand_ellipse(self, cx, cy, rx, ry, width=3, color=(10, 10, 10, 255), temperature=2.0):
-        """Draw a freehand circle/ellipse with tilt, radial tremor, and natural loop closure overshoot."""
+    def draw_hand_ellipse(self, cx, cy, rx, ry, width=1.5, color=(10, 10, 10, 255), temperature=0.50):
+        """Draw a freehand circle/ellipse with subtle tilt, radial tremor, and smooth anti-aliased contour."""
         steps = 72
-        closure = math.radians(self.geometry_rng.uniform(20, 38))
+        closure = math.radians(self.geometry_rng.uniform(16, 28))
         total_angle = math.tau + closure
         start_angle = self.geometry_rng.uniform(0, math.tau)
-        ellipse_tilt = self.geometry_rng.uniform(-0.06, 0.08)
+        ellipse_tilt = self.geometry_rng.uniform(-0.04, 0.05)
 
-        freq1 = self.geometry_rng.uniform(2.0, 4.0)
+        freq1 = self.geometry_rng.uniform(2.0, 3.5)
         phase1 = self.geometry_rng.uniform(0, math.tau)
-        radial_wobble = self.geometry_rng.uniform(3.0, 5.5) * temperature
+        radial_wobble = self.geometry_rng.uniform(1.8, 3.2) * temperature
 
         points = []
         cos_tilt = math.cos(ellipse_tilt)
@@ -273,17 +314,17 @@ class PageLayout:
             curr_rx = rx + r_wobble
             curr_ry = ry + r_wobble * 0.8
             if t > 0.85:
-                curr_rx *= (1.0 - (t - 0.85) * 0.12)
-                curr_ry *= (1.0 - (t - 0.85) * 0.12)
+                curr_rx *= (1.0 - (t - 0.85) * 0.08)
+                curr_ry *= (1.0 - (t - 0.85) * 0.08)
             ex = curr_rx * math.cos(a)
             ey = curr_ry * math.sin(a)
             tx = ex * cos_tilt - ey * sin_tilt
             ty = ex * sin_tilt + ey * cos_tilt
             points.append((cx + tx, cy + ty))
 
-        ImageDraw.Draw(self.page).line(points, fill=color, width=width)
+        self.draw_aa_polyline(points, width=width, color=color)
 
-    def draw_hand_hatch(self, points_inside_fn, bounds, step=22, width=2, color=(10, 10, 10, 255), temperature=2.0):
+    def draw_hand_hatch(self, points_inside_fn, bounds, step=22, width=1.3, color=(10, 10, 10, 255), temperature=1.5):
         """Draw realistic hand cross-hatching inside an arbitrary region with angle and rhythm jitter."""
         min_x, min_y, max_x, max_y = bounds
         total_w = max_x - min_x
@@ -392,15 +433,16 @@ class PageLayout:
                 x += 35
             end = self.write_line(line, font, x, baseline, scale, style['spacing'], 'heading' if heading else 'body', line_angle=line_angle)
             if heading and i == len(lines) - 1:
-                start_ux = x + 10
-                end_ux = min(x + line_w + 8 if kind == 'heading1' else end + 8, self.r.right_margin_x)
+                start_ux = x
+                end_ux = min(x + line_w + 3, self.r.right_margin_x)
                 rad = math.radians(line_angle)
                 tan_a = math.tan(rad)
-                u_y1 = baseline + 16 + (start_ux - x) * tan_a
-                u_y2 = baseline + 18 + (end_ux - x) * tan_a
-                self.draw_hand_line((start_ux, u_y1), (end_ux, u_y2), width=3)
+                u_offset = 11
+                u_y1 = baseline + u_offset + (start_ux - x) * tan_a
+                u_y2 = baseline + u_offset + (end_ux - x) * tan_a
+                self.draw_hand_line((start_ux, u_y1), (end_ux, u_y2), width=1.5, overshoot=False, temperature=0.30)
             self.y += height + style['line_gap']
-        self.y += 24 if heading else 16
+        self.y += 32 if heading else 16
 
     def table(self, rows):
         if not rows:
@@ -421,42 +463,62 @@ class PageLayout:
         col_widths = [round(r * self.available_width) for r in norm_ratios]
 
         left = self.r.left_margin_x
-        col_offsets = [0] + [self.geometry_rng.randint(-2, 2) for _ in range(columns - 1)] + [0]
+        right = self.r.right_margin_x
         col_edges = [left]
-        for w in col_widths:
+        for w in col_widths[:-1]:
             col_edges.append(col_edges[-1] + w)
+        col_edges.append(right)
 
         prepared = []
         for row in rows:
             cells = [self.wrap(str(row[i]) if i < len(row) else '', font, col_widths[i] - padding * 2 - 14, 1.0) for i in range(columns)]
-            height = max(len(cell) for cell in cells) * line_height + padding * 2 + self.geometry_rng.randint(-2, 2)
+            height = max(len(cell) for cell in cells) * line_height + padding * 2
             prepared.append((cells, height))
-        self.y += 24
-        self.reserve(prepared[0][1] + (prepared[1][1] if len(prepared) > 1 else 0))
+        self.y += 20
 
-        def draw_row(item, draw_top=True):
-            cells, row_height = item
-            top = self.y
-            bottom = top + row_height
-            if draw_top:
-                self.draw_hand_line((left, top), (self.r.right_margin_x, top), width=3)
-            self.draw_hand_line((left, bottom), (self.r.right_margin_x, bottom), width=3)
-            for x in col_edges:
-                self.draw_hand_line((x, top), (x, bottom), width=3)
-            for column, lines in enumerate(cells):
-                style = self.r._get_line_style(len(self.pages) - 1, self.line)
-                scale = 1 + (style['scale'] - 1) * .45
-                for row_line, text in enumerate(lines):
-                    baseline = top + padding + row_line * line_height + ascent * scale
-                    self.write_line(text, font, col_edges[column] + padding - 4, baseline, scale)
-            self.y = bottom
+        # Partition prepared rows into page chunks
+        chunks = []
+        curr_chunk = []
+        curr_h = 0
+        for item in prepared:
+            row_h = item[1]
+            if curr_h > 0 and (self.y + curr_h + row_h > self.r.bottom_margin_y):
+                chunks.append(curr_chunk)
+                curr_chunk = [item]
+                curr_h = row_h
+            else:
+                curr_chunk.append(item)
+                curr_h += row_h
+        if curr_chunk:
+            chunks.append(curr_chunk)
 
-        for i, item in enumerate(prepared):
-            if self.y + item[1] > self.r.bottom_margin_y:
+        for chunk_idx, chunk in enumerate(chunks):
+            if chunk_idx > 0:
                 self.new_page()
-                if i:
-                    draw_row(prepared[0], draw_top=True)
-            draw_row(item, draw_top=(i == 0))
+            table_top = self.y
+            row_dividers = []
+            for item in chunk:
+                cells, row_height = item
+                row_top = self.y
+                row_bottom = row_top + row_height
+                row_dividers.append(row_bottom)
+                for column, lines in enumerate(cells):
+                    style = self.r._get_line_style(len(self.pages) - 1, self.line)
+                    scale = 1 + (style['scale'] - 1) * .35
+                    for row_line, text in enumerate(lines):
+                        baseline = row_top + padding + row_line * line_height + ascent * scale
+                        self.write_line(text, font, col_edges[column] + padding - 4, baseline, scale)
+                self.y = row_bottom
+
+            table_bottom = self.y
+            # Horizontal lines with subtle organic overshoot
+            self.draw_hand_line((left, table_top), (right, table_top), width=1.5, overshoot=True, temperature=0.45)
+            for rb in row_dividers:
+                self.draw_hand_line((left, rb), (right, rb), width=1.5, overshoot=True, temperature=0.45)
+            # Continuous vertical lines from top to bottom
+            for x in col_edges:
+                self.draw_hand_line((x, table_top), (x, table_bottom), width=1.5, overshoot=True, temperature=0.45)
+
         self.y += 35
 
     def flow(self, nodes, arrows=None):
@@ -489,7 +551,7 @@ class PageLayout:
 
             for i, (lines, node) in enumerate(zip(prepared, nodes)):
                 cur_box_x = start_x + i * (box_w + arrow_gap)
-                self.draw_hand_box(cur_box_x, top, box_w, box_h, width=3)
+                self.draw_hand_box(cur_box_x, top, box_w, box_h, width=1.5)
                 text_top = top + (box_h - len(lines) * line_height) // 2 + ascent
                 for n, text in enumerate(lines):
                     line_w = self.width(text, font)
@@ -501,7 +563,7 @@ class PageLayout:
                     a_start_x = cur_box_x + box_w + 14
                     a_end_x = cur_box_x + box_w + arrow_gap - 14
                     a_y = top + box_h // 2
-                    self.draw_hand_arrow((a_start_x, a_y), (a_end_x, a_y), width=3, direction=arrow_dir)
+                    self.draw_hand_arrow((a_start_x, a_y), (a_end_x, a_y), width=1.5, direction=arrow_dir)
 
             self.y += box_h + 55
             return
@@ -521,7 +583,7 @@ class PageLayout:
             self.reserve(height)
             top = self.y
             bottom = top + height
-            self.draw_hand_box(left, top, box_width, height, width=3)
+            self.draw_hand_box(left, top, box_width, height, width=1.5)
             for n, text in enumerate(lines):
                 x = left + (box_width - self.width(text, font)) / 2 - 12
                 self.write_line(text, font, x, top + 22 + n * line_height + ascent)
@@ -531,7 +593,7 @@ class PageLayout:
                 if self.y + gap + heights[i + 1] > self.r.bottom_margin_y:
                     self.new_page()
                 else:
-                    self.draw_hand_arrow((center, bottom + 6), (center, bottom + gap - 10), width=3, direction=arrow_dir)
+                    self.draw_hand_arrow((center, bottom + 6), (center, bottom + gap - 10), width=1.5, direction=arrow_dir)
                     self.y += gap
         self.y += 35
 
@@ -574,10 +636,10 @@ class PageLayout:
             return d1 <= 1.0 and d2 <= 1.0
 
         bounds = (int(cx1 - rx), int(cy - ry), int(cx2 + rx), int(cy + ry))
-        self.draw_hand_hatch(inside_lens, bounds, step=20, width=2)
+        self.draw_hand_hatch(inside_lens, bounds, step=20, width=1.3)
 
-        self.draw_hand_ellipse(cx1, cy, rx, ry, width=3)
-        self.draw_hand_ellipse(cx2, cy, rx, ry, width=3)
+        self.draw_hand_ellipse(cx1, cy, rx, ry, width=1.5)
+        self.draw_hand_ellipse(cx2, cy, rx, ry, width=1.5)
 
         # Set labels placed above the ellipses to avoid collision
         lw = self.width(left_label, font)
