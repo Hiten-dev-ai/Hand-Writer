@@ -157,7 +157,7 @@ class PageLayout:
         return lines or ['']
 
     # Hand-drawn geometry primitives for authentic student diagrams
-    def draw_aa_polyline(self, points, width=1.5, color=(10, 10, 10, 255)):
+    def draw_aa_polyline(self, points, width=1.5, color=(0, 0, 0, 255)):
         """Rasterize a smooth, anti-aliased polyline onto the current page to eliminate pixelation."""
         if len(points) < 2:
             return
@@ -201,7 +201,7 @@ class PageLayout:
         stroke_layer.putalpha(smooth_mask)
         self.page.alpha_composite(stroke_layer, (min_x, min_y))
 
-    def draw_hand_line(self, start, end, width=1.5, color=(10, 10, 10, 255), overshoot=True, temperature=0.45):
+    def draw_hand_line(self, start, end, width=1.5, color=(0, 0, 0, 255), overshoot=True, temperature=0.45):
         """Draw an anti-aliased realistic hand stroke with subtle organic bow, micro-tremor, and gentle corner overshoots."""
         x1, y1 = start
         x2, y2 = end
@@ -248,7 +248,7 @@ class PageLayout:
 
         self.draw_aa_polyline(points, width=width, color=color)
 
-    def draw_hand_box(self, x, y, w, h, width=1.5, color=(10, 10, 10, 255), temperature=0.45):
+    def draw_hand_box(self, x, y, w, h, width=1.5, color=(0, 0, 0, 255), temperature=0.45):
         """Draw a hand-drawn box with 4 independent strokes, slight micro-tilt, and subtle corner touches."""
         tilt = self.geometry_rng.uniform(-0.002, 0.003) * temperature
         p1 = (x, y)
@@ -260,7 +260,7 @@ class PageLayout:
         self.draw_hand_line(p3, p4, width=width, color=color, overshoot=True, temperature=temperature)
         self.draw_hand_line(p4, p1, width=width, color=color, overshoot=True, temperature=temperature)
 
-    def draw_hand_arrow(self, start, end, width=1.5, barb_len=20, color=(10, 10, 10, 255), direction='forward', temperature=0.45):
+    def draw_hand_arrow(self, start, end, width=1.5, barb_len=20, color=(0, 0, 0, 255), direction='forward', temperature=0.45):
         """Draw an authentic handwritten arrow with organic curved shaft and hand-sketched arrowheads."""
         x1, y1 = start
         x2, y2 = end
@@ -292,7 +292,7 @@ class PageLayout:
             self.draw_hand_line((tip_x, tip_y), b1, width=width, color=color, overshoot=False, temperature=temperature)
             self.draw_hand_line((tip_x, tip_y), b2, width=width, color=color, overshoot=False, temperature=temperature)
 
-    def draw_hand_ellipse(self, cx, cy, rx, ry, width=1.5, color=(10, 10, 10, 255), temperature=0.50):
+    def draw_hand_ellipse(self, cx, cy, rx, ry, width=1.5, color=(0, 0, 0, 255), temperature=0.50):
         """Draw a freehand circle/ellipse with subtle tilt, radial tremor, and smooth anti-aliased contour."""
         steps = 72
         closure = math.radians(self.geometry_rng.uniform(16, 28))
@@ -324,7 +324,7 @@ class PageLayout:
 
         self.draw_aa_polyline(points, width=width, color=color)
 
-    def draw_hand_hatch(self, points_inside_fn, bounds, step=22, width=1.3, color=(10, 10, 10, 255), temperature=1.5):
+    def draw_hand_hatch(self, points_inside_fn, bounds, step=22, width=1.3, color=(0, 0, 0, 255), temperature=1.5):
         """Draw realistic hand cross-hatching inside an arbitrary region with angle and rhythm jitter."""
         min_x, min_y, max_x, max_y = bounds
         total_w = max_x - min_x

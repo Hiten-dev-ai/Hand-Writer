@@ -51,6 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--student-name", type=str, default="", help="First-page student name in the top header")
     parser.add_argument("--student-id", type=str, default="", help="First-page student ID in the top header")
     parser.add_argument("--student-class", type=str, default="", help="First-page class in the top header")
+    parser.add_argument(
+        "--header-font-size", type=int, default=52,
+        help="Header font size for student name/date/roll no (default: 52 pt, fixed from body scaling)",
+    )
     return parser
 
 
@@ -61,6 +65,7 @@ def _render_pdf(text: str | list[dict], output_path: Path, args: argparse.Namesp
         ink_style=args.ink,
         heading_ink=args.heading_ink,
         font_size=args.font_size,
+        header_font_size=args.header_font_size,
         jitter_level=args.jitter,
         date_text=args.date,
         subject_text=args.subject,
