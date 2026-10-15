@@ -228,7 +228,7 @@ class PageLayout:
         dest_y = int(round(cy - box_w / 2.0))
         self.page.alpha_composite(circle_layer, (dest_x, dest_y))
 
-    def draw_hand_line(self, start, end, width=1.5, color=(0, 0, 0, 255), overshoot=True, temperature=0.45):
+    def draw_hand_line(self, start, end, width=3.2, color=(0, 0, 0, 255), overshoot=True, temperature=0.45):
         """Draw an anti-aliased realistic hand stroke with subtle organic bow, micro-tremor, and gentle corner overshoots."""
         x1, y1 = start
         x2, y2 = end
@@ -275,7 +275,7 @@ class PageLayout:
 
         self.draw_aa_polyline(points, width=width, color=color)
 
-    def draw_hand_box(self, x, y, w, h, width=1.5, color=(0, 0, 0, 255), temperature=0.45):
+    def draw_hand_box(self, x, y, w, h, width=3.2, color=(0, 0, 0, 255), temperature=0.45):
         """Draw a hand-drawn box with 4 independent strokes, slight micro-tilt, and subtle corner touches."""
         tilt = self.geometry_rng.uniform(-0.002, 0.003) * temperature
         p1 = (x, y)
@@ -287,7 +287,7 @@ class PageLayout:
         self.draw_hand_line(p3, p4, width=width, color=color, overshoot=True, temperature=temperature)
         self.draw_hand_line(p4, p1, width=width, color=color, overshoot=True, temperature=temperature)
 
-    def draw_hand_arrow(self, start, end, width=1.5, barb_len=20, color=(0, 0, 0, 255), direction='forward', temperature=0.45):
+    def draw_hand_arrow(self, start, end, width=3.2, barb_len=30, color=(0, 0, 0, 255), direction='forward', temperature=0.45):
         """Draw an authentic handwritten arrow with organic curved shaft and hand-sketched arrowheads."""
         x1, y1 = start
         x2, y2 = end
@@ -319,7 +319,7 @@ class PageLayout:
             self.draw_hand_line((tip_x, tip_y), b1, width=width, color=color, overshoot=False, temperature=temperature)
             self.draw_hand_line((tip_x, tip_y), b2, width=width, color=color, overshoot=False, temperature=temperature)
 
-    def draw_hand_ellipse(self, cx, cy, rx, ry, width=1.5, color=(0, 0, 0, 255), temperature=0.50):
+    def draw_hand_ellipse(self, cx, cy, rx, ry, width=3.2, color=(0, 0, 0, 255), temperature=0.50):
         """Draw a freehand circle/ellipse with subtle tilt, radial tremor, and smooth anti-aliased contour."""
         steps = 72
         closure = math.radians(self.geometry_rng.uniform(16, 28))
@@ -351,7 +351,7 @@ class PageLayout:
 
         self.draw_aa_polyline(points, width=width, color=color)
 
-    def draw_hand_hatch(self, points_inside_fn, bounds, step=22, width=1.3, color=(0, 0, 0, 255), temperature=1.5):
+    def draw_hand_hatch(self, points_inside_fn, bounds, step=24, width=2.2, color=(0, 0, 0, 255), temperature=1.5):
         """Draw realistic hand cross-hatching inside an arbitrary region with angle and rhythm jitter."""
         min_x, min_y, max_x, max_y = bounds
         total_w = max_x - min_x
@@ -464,10 +464,10 @@ class PageLayout:
                 end_ux = min(x + line_w + 3, self.r.right_margin_x)
                 rad = math.radians(line_angle)
                 tan_a = math.tan(rad)
-                u_offset = 11
+                u_offset = max(16, round(font.size * 0.18))
                 u_y1 = baseline + u_offset + (start_ux - x) * tan_a
                 u_y2 = baseline + u_offset + (end_ux - x) * tan_a
-                self.draw_hand_line((start_ux, u_y1), (end_ux, u_y2), width=1.5, overshoot=False, temperature=0.30)
+                self.draw_hand_line((start_ux, u_y1), (end_ux, u_y2), width=3.6, overshoot=False, temperature=0.30)
             self.y += height + style['line_gap']
         self.y += 32 if heading else 16
 
@@ -547,12 +547,12 @@ class PageLayout:
 
             table_bottom = self.y
             # Horizontal lines with subtle organic overshoot
-            self.draw_hand_line((left, table_top), (right, table_top), width=1.5, overshoot=True, temperature=0.45)
+            self.draw_hand_line((left, table_top), (right, table_top), width=3.0, overshoot=True, temperature=0.45)
             for rb in row_dividers:
-                self.draw_hand_line((left, rb), (right, rb), width=1.5, overshoot=True, temperature=0.45)
+                self.draw_hand_line((left, rb), (right, rb), width=2.6, overshoot=True, temperature=0.45)
             # Continuous vertical lines from top to bottom
             for x in col_edges:
-                self.draw_hand_line((x, table_top), (x, table_bottom), width=1.5, overshoot=True, temperature=0.45)
+                self.draw_hand_line((x, table_top), (x, table_bottom), width=2.8, overshoot=True, temperature=0.45)
 
         self.y += 35
 
@@ -586,7 +586,7 @@ class PageLayout:
 
             for i, (lines, node) in enumerate(zip(prepared, nodes)):
                 cur_box_x = start_x + i * (box_w + arrow_gap)
-                self.draw_hand_box(cur_box_x, top, box_w, box_h, width=1.5)
+                self.draw_hand_box(cur_box_x, top, box_w, box_h, width=3.4)
                 text_top = top + (box_h - len(lines) * line_height) // 2 + ascent
                 for n, text in enumerate(lines):
                     line_w = self.width(text, font)
@@ -598,7 +598,7 @@ class PageLayout:
                     a_start_x = cur_box_x + box_w + 14
                     a_end_x = cur_box_x + box_w + arrow_gap - 14
                     a_y = top + box_h // 2
-                    self.draw_hand_arrow((a_start_x, a_y), (a_end_x, a_y), width=1.5, direction=arrow_dir)
+                    self.draw_hand_arrow((a_start_x, a_y), (a_end_x, a_y), width=3.4, barb_len=30, direction=arrow_dir)
 
             self.y += box_h + 55
             return
@@ -618,7 +618,7 @@ class PageLayout:
             self.reserve(height)
             top = self.y
             bottom = top + height
-            self.draw_hand_box(left, top, box_width, height, width=1.5)
+            self.draw_hand_box(left, top, box_width, height, width=3.4)
             for n, text in enumerate(lines):
                 x = left + (box_width - self.width(text, font)) / 2 - 12
                 self.write_line(text, font, x, top + 22 + n * line_height + ascent)
@@ -628,7 +628,7 @@ class PageLayout:
                 if self.y + gap + heights[i + 1] > self.r.bottom_margin_y:
                     self.new_page()
                 else:
-                    self.draw_hand_arrow((center, bottom + 6), (center, bottom + gap - 10), width=1.5, direction=arrow_dir)
+                    self.draw_hand_arrow((center, bottom + 6), (center, bottom + gap - 10), width=3.4, barb_len=30, direction=arrow_dir)
                     self.y += gap
         self.y += 35
 
@@ -646,9 +646,9 @@ class PageLayout:
 
         center_x = self.r.left_margin_x + self.available_width // 2
         cy = self.y + 190
-        rx = 310
+        rx = 360
         ry = 150
-        offset_x = 175
+        offset_x = 205
 
         # Check total height required: top label + ellipses + bottom overlap label + formula label
         overlap_baseline = cy + ry + 25 + ascent
@@ -671,10 +671,10 @@ class PageLayout:
             return d1 <= 1.0 and d2 <= 1.0
 
         bounds = (int(cx1 - rx), int(cy - ry), int(cx2 + rx), int(cy + ry))
-        self.draw_hand_hatch(inside_lens, bounds, step=20, width=1.3)
+        self.draw_hand_hatch(inside_lens, bounds, step=24, width=2.2)
 
-        self.draw_hand_ellipse(cx1, cy, rx, ry, width=1.5)
-        self.draw_hand_ellipse(cx2, cy, rx, ry, width=1.5)
+        self.draw_hand_ellipse(cx1, cy, rx, ry, width=3.4)
+        self.draw_hand_ellipse(cx2, cy, rx, ry, width=3.4)
 
         # Set labels placed above the ellipses to avoid collision
         lw = self.width(left_label, font)
