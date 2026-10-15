@@ -5,6 +5,7 @@ import math
 import random
 import re
 from collections import Counter
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 
@@ -200,6 +201,32 @@ class PageLayout:
         stroke_layer = Image.new('RGBA', (w, h), (r_col, g_col, b_col, 0))
         stroke_layer.putalpha(smooth_mask)
         self.page.alpha_composite(stroke_layer, (min_x, min_y))
+
+    def draw_aa_circle(self, cx, cy, radius, color=(0, 0, 0, 255)):
+        """Rasterize a smooth, anti-aliased solid circle onto the current page."""
+        r_int = int(math.ceil(radius))
+        pad = 6
+        box_w = (r_int + pad) * 2
+        scale = 4
+        big_size = box_w * scale
+        mask = Image.new('L', (big_size, big_size), 0)
+        mdraw = ImageDraw.Draw(mask)
+        big_c = big_size / 2.0
+        big_r = radius * scale
+        mdraw.ellipse((big_c - big_r, big_c - big_r, big_c + big_r, big_c + big_r), fill=255)
+        smooth_mask = mask.resize((box_w, box_w), Image.Resampling.LANCZOS)
+
+        r_col, g_col, b_col = color[:3]
+        alpha = color[3] if len(color) > 3 else 255
+        if alpha < 255:
+            m_arr = np.array(smooth_mask, dtype=np.float32) * (alpha / 255.0)
+            smooth_mask = Image.fromarray(m_arr.astype(np.uint8))
+
+        circle_layer = Image.new('RGBA', (box_w, box_w), (r_col, g_col, b_col, 0))
+        circle_layer.putalpha(smooth_mask)
+        dest_x = int(round(cx - box_w / 2.0))
+        dest_y = int(round(cy - box_w / 2.0))
+        self.page.alpha_composite(circle_layer, (dest_x, dest_y))
 
     def draw_hand_line(self, start, end, width=1.5, color=(0, 0, 0, 255), overshoot=True, temperature=0.45):
         """Draw an anti-aliased realistic hand stroke with subtle organic bow, micro-tremor, and gentle corner overshoots."""
@@ -429,7 +456,7 @@ class PageLayout:
                 top = baseline - patch.info.get('baseline_offset', self.r._word_baseline_offset(margin_tag, margin_font, scale))
                 self.page.alpha_composite(patch, (int(tag_x), int(top)))
             if kind == 'bullet' and i == 0:
-                ImageDraw.Draw(self.page).ellipse((x + 5, baseline - 32, x + 13, baseline - 24), fill=(0, 0, 0, 255))
+                self.draw_aa_circle(x + 9, baseline - 28, radius=4.5, color=(0, 0, 0, 255))
                 x += 35
             end = self.write_line(line, font, x, baseline, scale, style['spacing'], 'heading' if heading else 'body', line_angle=line_angle)
             if heading and i == len(lines) - 1:

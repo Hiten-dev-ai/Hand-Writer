@@ -614,6 +614,8 @@ class HandwritingRenderer:
     ) -> Image.Image:
         """
         Synthesize authentic student handwriting matching casual cursive-print penmanship:
+        - 2x Supersampled Anti-Aliasing (SSAA) downsampled via Lanczos for silky-smooth curves
+        - Pure solid core density boost without threshold clipping or stroke fattening
         - Non-rigid 2D elastic coordinate displacement per character (high temperature)
         - Ballpoint pen ink pressure variation and micro-fiber absorption
         - Contextual tracking and micro-baseline wandering
@@ -625,7 +627,11 @@ class HandwritingRenderer:
             blank.info["baseline_offset"] = 0
             return blank
 
-        pad = 24
+        scale_sub = 2
+        f2_size = int(round(font.size * scale_sub))
+        f2_font = self._font_at(font.path, f2_size)
+
+        pad = 24 * scale_sub
         jitter_mult = self.jitter_level / 2.2
 
         if ink_color in ((0, 0, 0), (10, 10, 10)):
@@ -633,25 +639,25 @@ class HandwritingRenderer:
         else:
             base_r, base_g, base_b = ink_color
 
-        ascent = int(font.size * 0.82)
-        descent = int(font.size * 0.38)
+        ascent = int(f2_size * 0.82)
+        descent = int(f2_size * 0.38)
         base_y = pad + ascent
 
         char_data = []
         tracking_var = ((occurrence % 3) - 1) * 0.008
-        overlap = -int(round(font.size * (0.03 + tracking_var)))
+        overlap = -int(round(f2_size * (0.03 + tracking_var)))
 
         for i, c in enumerate(char_list):
             is_consecutive_dup = (i > 0 and c.lower() == char_list[i - 1].lower())
-            f = self._font_for_char(c, font, occurrence=occurrence, char_index=i, is_dup=is_consecutive_dup)
+            f = self._font_for_char(c, f2_font, occurrence=occurrence, char_index=i, is_dup=is_consecutive_dup)
             b = f.getbbox(c, anchor="ls")
             if not b:
-                adv = int(f.getlength(c)) or 16
+                adv = int(f.getlength(c)) or (16 * scale_sub)
                 char_data.append((None, adv, 0.0, 0.0, 0.0))
                 continue
 
             adv = int(f.getlength(c))
-            tile_pad = 16
+            tile_pad = 16 * scale_sub
             cw = max(1, b[2] - b[0] + tile_pad * 2)
             ch = max(1, b[3] - b[1] + tile_pad * 2)
             patch_base_x = float(tile_pad - b[0])
@@ -666,23 +672,23 @@ class HandwritingRenderer:
                 H, W = alpha.shape
                 gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
 
-                freq_x = random.uniform(0.04, 0.08)
-                freq_y = random.uniform(0.04, 0.08)
+                freq_x = random.uniform(0.04, 0.08) / scale_sub
+                freq_y = random.uniform(0.04, 0.08) / scale_sub
                 if is_consecutive_dup:
-                    amp_x = random.uniform(0.6, 1.2) * jitter_mult
-                    amp_y = random.uniform(0.4, 0.9) * jitter_mult
+                    amp_x = random.uniform(0.6, 1.2) * jitter_mult * scale_sub
+                    amp_y = random.uniform(0.4, 0.9) * jitter_mult * scale_sub
                     c_rot_base = random.uniform(-1.2, 1.2) * jitter_mult
-                    c_drift_base = random.uniform(-1.0, 1.0) * jitter_mult
+                    c_drift_base = random.uniform(-1.0, 1.0) * jitter_mult * scale_sub
                 else:
-                    amp_x = random.uniform(0.3, 0.7) * jitter_mult
-                    amp_y = random.uniform(0.2, 0.5) * jitter_mult
+                    amp_x = random.uniform(0.3, 0.7) * jitter_mult * scale_sub
+                    amp_y = random.uniform(0.2, 0.5) * jitter_mult * scale_sub
                     c_rot_base = random.uniform(-0.8, 0.8) * jitter_mult
-                    c_drift_base = random.uniform(-0.6, 0.6) * jitter_mult
+                    c_drift_base = random.uniform(-0.6, 0.6) * jitter_mult * scale_sub
                 phase_x = random.uniform(0, 6.28)
                 phase_y = random.uniform(0, 6.28)
 
-                dx = amp_x * np.sin(gy * freq_x + phase_x)
-                dy = amp_y * np.cos(gx * freq_y + phase_y)
+                dx = amp_x * np.sin(gy * freq_y + phase_y)
+                dy = amp_y * np.cos(gx * freq_x + phase_x)
 
                 slant_shear = random.uniform(-0.015, 0.020) * jitter_mult
                 dx += (gy - H / 2.0) * slant_shear
@@ -710,15 +716,10 @@ class HandwritingRenderer:
                     + Id * wx * wy
                 )
 
-                # Pure solid ink density boost: saturates the inner stroke to solid 255
-                # while preserving perfectly smooth sub-pixel anti-aliased edge down to 0.
-                # Exact zero-footprint is maintained (stroke does not get wider or bolder).
-                norm_a = p_alpha / 255.0
-                boosted = np.where(
-                    norm_a <= 0.0, 0.0,
-                    np.where(norm_a >= 0.38, 1.0,
-                             (norm_a / 0.38) ** 1.25)
-                )
+                # Pure solid ink density boost: preserves silky-smooth anti-aliased edge gradient
+                # while enriching ink saturation without any harsh clipping or stroke fattening.
+                norm_a = np.clip(p_alpha / 255.0, 0.0, 1.0)
+                boosted = norm_a ** 0.85
                 final_alpha = np.clip(boosted * 255.0, 0, 255).astype(np.uint8)
 
                 if (base_r, base_g, base_b) == (0, 0, 0):
@@ -739,19 +740,19 @@ class HandwritingRenderer:
                 patch_base_x += (tile.width - orig_w) / 2.0
                 patch_base_y += (tile.height - orig_h) / 2.0
 
-            c_drift = c_drift_base if 'c_drift_base' in locals() else random.uniform(-0.6, 0.6) * jitter_mult
+            c_drift = c_drift_base if 'c_drift_base' in locals() else random.uniform(-0.6, 0.6) * jitter_mult * scale_sub
 
             if c.islower() and i < len(char_list) - 1 and char_list[i + 1].islower():
                 step = adv + overlap
             elif c in "(){}[];,.:=+-/*":
-                step = adv + 2
+                step = adv + int(round(2 * scale_sub))
             else:
                 step = adv
-            step = max(4, step)
+            step = max(int(round(4 * scale_sub)), step)
 
             char_data.append((tile, step, patch_base_x, patch_base_y, c_drift))
 
-        total_w = pad * 2 + sum(item[1] for item in char_data) + 24
+        total_w = pad * 2 + sum(item[1] for item in char_data) + int(round(24 * scale_sub))
         total_h = pad * 2 + ascent + descent
         word_strip = Image.new("RGBA", (max(1, total_w), max(1, total_h)), (0, 0, 0, 0))
 
@@ -768,12 +769,13 @@ class HandwritingRenderer:
 
         if is_strikethrough:
             mid_y = base_y - ascent * 0.35
-            y_wobble = random.uniform(-2, 2)
+            y_wobble = random.uniform(-2, 2) * scale_sub
             pdraw = ImageDraw.Draw(word_strip)
             pdraw.line(
-                [(pad - 6, mid_y + y_wobble), (word_strip.width - pad + 6, mid_y - y_wobble * 0.5)],
+                [(pad - int(round(6 * scale_sub)), mid_y + y_wobble),
+                 (word_strip.width - pad + int(round(6 * scale_sub)), mid_y - y_wobble * 0.5)],
                 fill=(base_r, base_g, base_b, 255),
-                width=int(3 * max(1.0, self.jitter_level)),
+                width=max(1, int(round(3 * max(1.0, self.jitter_level) * scale_sub))),
             )
 
         if (
@@ -793,6 +795,12 @@ class HandwritingRenderer:
             word_strip = rot_patch
             base_y = rot_base_y
 
+        # Supersampled Anti-Aliasing (SSAA): Downsample 2x strip to target 1x using high-fidelity Lanczos
+        target_w = max(1, int(round(word_strip.width / float(scale_sub))))
+        target_h = max(1, int(round(word_strip.height / float(scale_sub))))
+        word_strip = word_strip.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+        base_y = base_y / float(scale_sub)
+
         word_strip.info["baseline_offset"] = base_y
         return word_strip
 
@@ -809,16 +817,18 @@ class HandwritingRenderer:
     ) -> Image.Image:
         """
         Synthesize organic, living student handwriting character-by-character:
+        - 2x Supersampled Anti-Aliasing (SSAA) downsampled via Lanczos for smooth curves
         - Per-character elastic contour tremor (neuromuscular hand dynamics)
         - Per-character micro-rotation and aspect ratio fluctuation
         - Per-character baseline drift (natural human baseline wobble)
         - Ballpoint pen pressure variations and ink depth
         - Seamless glyph fallback for math and syntax symbols
         """
-        f_bad = self._font_at(FONT_MAP["bad_script"], font.size)
-        f_ink = self._font_at(FONT_MAP["ink_free"], font.size)
+        scale_sub = 2
+        f2_size = int(round(font.size * scale_sub))
+        f2_font = self._font_at(font.path, f2_size)
 
-        pad = 24
+        pad = 24 * scale_sub
         jitter_mult = self.jitter_level / 2.2
 
         if ink_color in ((0, 0, 0), (10, 10, 10)):
@@ -831,25 +841,25 @@ class HandwritingRenderer:
         descent = 0
 
         for c in char_list:
-            f = self._font_for_char(c, font)
+            f = self._font_for_char(c, f2_font)
             b = f.getbbox(c, anchor="ls")
             if b:
                 ascent = max(ascent, -b[1])
                 descent = max(descent, max(0, b[3]))
 
         if ascent <= 0:
-            ascent = int(font.size * 0.72)
+            ascent = int(f2_size * 0.72)
         if descent <= 0:
-            descent = int(font.size * 0.28)
+            descent = int(f2_size * 0.28)
 
         base_y = pad + ascent
 
         char_data = []
         for c in char_list:
-            f = self._font_for_char(c, font)
+            f = self._font_for_char(c, f2_font)
             b = f.getbbox(c, anchor="ls")
             if not b:
-                adv = int(f.getlength(c)) or 16
+                adv = int(f.getlength(c)) or (16 * scale_sub)
                 char_data.append((None, adv, 0, 0))
                 continue
 
@@ -864,17 +874,17 @@ class HandwritingRenderer:
 
             alpha = np.array(raw_im.split()[3], dtype=np.float32)
             if alpha.max() < 10:
-                adv = int(f.getlength(c)) or 16
+                adv = int(f.getlength(c)) or (16 * scale_sub)
                 char_data.append((None, adv, 0, 0))
                 continue
 
             H, W = alpha.shape
             gy, gx = np.mgrid[0:H, 0:W].astype(np.float32)
-            freq_x = random.uniform(0.04, 0.08)
-            freq_y = random.uniform(0.04, 0.08)
+            freq_x = random.uniform(0.04, 0.08) / scale_sub
+            freq_y = random.uniform(0.04, 0.08) / scale_sub
             phase_x = random.uniform(0, math.pi * 2)
             phase_y = random.uniform(0, math.pi * 2)
-            amp = random.uniform(0.25, 0.55) * jitter_mult
+            amp = random.uniform(0.25, 0.55) * jitter_mult * scale_sub
 
             dx = np.sin(gy * freq_y + phase_y) * amp
             dy = np.cos(gx * freq_x + phase_x) * (amp * 0.65)
@@ -896,12 +906,8 @@ class HandwritingRenderer:
                 + alpha[y1, x1] * wx * wy
             )
 
-            norm_a = p_alpha / 255.0
-            boosted = np.where(
-                norm_a <= 0.0, 0.0,
-                np.where(norm_a >= 0.38, 1.0,
-                         (norm_a / 0.38) ** 1.25)
-            )
+            norm_a = np.clip(p_alpha / 255.0, 0.0, 1.0)
+            boosted = norm_a ** 0.85
             final_alpha = np.clip(boosted * 255.0, 0, 255).astype(np.uint8)
 
             if (base_r, base_g, base_b) == (0, 0, 0):
@@ -920,7 +926,7 @@ class HandwritingRenderer:
 
             tight_b = c_im.getbbox()
             if not tight_b:
-                adv = int(f.getlength(c)) or 16
+                adv = int(f.getlength(c)) or (16 * scale_sub)
                 char_data.append((None, adv, 0, 0))
                 continue
 
@@ -934,11 +940,11 @@ class HandwritingRenderer:
                 tight_patch = tight_patch.resize((nw, nh), resample=Image.Resampling.BICUBIC)
 
             advance = max(1, round(f.getlength(c) * c_scale_w))
-            char_y_drift = random.uniform(-1.2, 1.2) * jitter_mult
+            char_y_drift = random.uniform(-1.2, 1.2) * jitter_mult * scale_sub
             char_base_in_patch = (patch_base_y - tight_b[1]) * c_scale_h
             char_data.append((tight_patch, advance, char_base_in_patch, char_y_drift))
 
-        tot_w = pad * 2 + sum(item[1] for item in char_data) + 24
+        tot_w = pad * 2 + sum(item[1] for item in char_data) + int(round(24 * scale_sub))
         tot_h = int(ascent + descent + pad * 2)
 
         word_patch = Image.new("RGBA", (max(1, tot_w), max(1, tot_h)), (0, 0, 0, 0))
@@ -948,7 +954,7 @@ class HandwritingRenderer:
             if patch is not None:
                 paste_y = round(base_y + char_y_drift - char_base_in_patch)
                 word_patch.alpha_composite(patch, (round(cur_x), paste_y))
-            kerning = random.uniform(-1.0, 1.5) * jitter_mult
+            kerning = random.uniform(-1.0, 1.5) * jitter_mult * scale_sub
             cur_x += advance + kerning
 
         real_w = max(1, round(cur_x + pad))
@@ -956,12 +962,13 @@ class HandwritingRenderer:
 
         if is_strikethrough:
             mid_y = base_y - ascent * 0.35
-            y_wobble = random.uniform(-2, 2)
+            y_wobble = random.uniform(-2, 2) * scale_sub
             pdraw = ImageDraw.Draw(word_patch)
             pdraw.line(
-                [(pad - 6, mid_y + y_wobble), (word_patch.width - pad + 6, mid_y - y_wobble * 0.5)],
+                [(pad - int(round(6 * scale_sub)), mid_y + y_wobble),
+                 (word_patch.width - pad + int(round(6 * scale_sub)), mid_y - y_wobble * 0.5)],
                 fill=(base_r, base_g, base_b, 255),
-                width=int(3 * max(1.0, self.jitter_level)),
+                width=max(1, int(round(3 * max(1.0, self.jitter_level) * scale_sub))),
             )
 
         if (
@@ -980,6 +987,12 @@ class HandwritingRenderer:
             rot_base_y = rot_patch.height / 2.0 + diff_y
             word_patch = rot_patch
             base_y = rot_base_y
+
+        # Supersampled Anti-Aliasing (SSAA): Downsample 2x strip to target 1x using high-fidelity Lanczos
+        target_w = max(1, int(round(word_patch.width / float(scale_sub))))
+        target_h = max(1, int(round(word_patch.height / float(scale_sub))))
+        word_patch = word_patch.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+        base_y = base_y / float(scale_sub)
 
         word_patch.info["baseline_offset"] = base_y
         return word_patch
@@ -1008,8 +1021,10 @@ class HandwritingRenderer:
             )
 
         if self._is_dawning(font):
-            f_bad = self._font_at(FONT_MAP["bad_script"], font.size)
-            pad = 24
+            scale_sub = 2
+            f_bad = self._font_at(FONT_MAP["bad_script"], font.size * scale_sub)
+            f_daw = self._font_at(font.path, font.size * scale_sub)
+            pad = 24 * scale_sub
             if ink_color in ((0, 0, 0), (10, 10, 10)):
                 fill_color = (0, 0, 0, 255)
             else:
@@ -1020,7 +1035,7 @@ class HandwritingRenderer:
             descent = 0
             pw = pad * 2
             for font_type, seg in parts:
-                f = f_bad if font_type == "bad" else font
+                f = f_bad if font_type == "bad" else f_daw
                 b = f.getbbox(seg, anchor="ls")
                 ascent = max(ascent, -b[1])
                 descent = max(descent, max(0, b[3]))
@@ -1033,18 +1048,18 @@ class HandwritingRenderer:
 
             cur_px = pad
             for font_type, seg in parts:
-                f = f_bad if font_type == "bad" else font
+                f = f_bad if font_type == "bad" else f_daw
                 pdraw.text((cur_px, base_y), seg, font=f, anchor="ls", fill=fill_color)
                 cur_px += int(f.getlength(seg))
 
             if is_strikethrough:
                 mid_y = base_y - ascent * 0.4
-                y_wobble = random.uniform(-2, 2)
+                y_wobble = random.uniform(-2, 2) * scale_sub
                 pdraw = ImageDraw.Draw(patch)
                 pdraw.line(
-                    [(pad - 6, mid_y + y_wobble), (patch.width - pad + 6, mid_y - y_wobble * 0.5)],
+                    [(pad - 6 * scale_sub, mid_y + y_wobble), (patch.width - pad + 6 * scale_sub, mid_y - y_wobble * 0.5)],
                     fill=fill_color,
-                    width=int(3 * max(1.0, self.jitter_level)),
+                    width=int(3 * max(1.0, self.jitter_level) * scale_sub),
                 )
 
             if (
@@ -1064,12 +1079,18 @@ class HandwritingRenderer:
                 patch = rot_patch
                 base_y = rot_base_y
 
+            target_w = max(1, int(round(patch.width / float(scale_sub))))
+            target_h = max(1, int(round(patch.height / float(scale_sub))))
+            patch = patch.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+            base_y = base_y / float(scale_sub)
+
             patch.info["baseline_offset"] = base_y
             return patch
 
-        font = self._font_for_text(word, font)
-        bbox = self._text_bbox(word, font)
-        pad_x, pad_y = 16, 16
+        scale_sub = 2
+        f2 = self._font_for_text(word, self._font_at(font.path, font.size * scale_sub))
+        bbox = self._text_bbox(word, f2)
+        pad_x, pad_y = 16 * scale_sub, 16 * scale_sub
         w = max(1, bbox[2] - bbox[0] + pad_x * 2)
         h = max(1, bbox[3] - bbox[1] + pad_y * 2)
 
@@ -1079,20 +1100,20 @@ class HandwritingRenderer:
         draw_y = pad_y - bbox[1]
         raw_fill = (0, 0, 0, 255) if ink_color in ((0, 0, 0), (10, 10, 10)) else ink_color + (255,)
         self._draw_text_with_fallback(
-            p_draw, word, font, raw_fill, (draw_x, draw_y), bbox
+            p_draw, word, f2, raw_fill, (draw_x, draw_y), bbox
         )
 
         if is_strikethrough:
             mid_y = pad_y + (bbox[3] - bbox[1]) * 0.55
             strike_color = raw_fill
-            y_wobble = random.uniform(-2, 2)
+            y_wobble = random.uniform(-2, 2) * scale_sub
             p_draw.line(
-                [(pad_x - 6, mid_y + y_wobble), (w - pad_x + 6, mid_y - y_wobble * 0.5)],
+                [(pad_x - 6 * scale_sub, mid_y + y_wobble), (w - pad_x + 6 * scale_sub, mid_y - y_wobble * 0.5)],
                 fill=strike_color,
-                width=int(3 * max(1.0, self.jitter_level)),
+                width=int(3 * max(1.0, self.jitter_level) * scale_sub),
             )
 
-        base_y = (pad_y - bbox[1] + self._text_ascent(word, font)) * scale_factor
+        base_y = (pad_y - bbox[1] + self._text_ascent(word, f2)) * scale_factor
         if (
             abs(scale_factor - 1.0) > 0.01
             or abs(word_shape_scale[0] - 1.0) > 0.001
@@ -1117,6 +1138,11 @@ class HandwritingRenderer:
             rot_base_y = rot_patch.height / 2.0 + diff_y
             patch = rot_patch
             base_y = rot_base_y
+
+        target_w = max(1, int(round(patch.width / float(scale_sub))))
+        target_h = max(1, int(round(patch.height / float(scale_sub))))
+        patch = patch.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+        base_y = base_y / float(scale_sub)
 
         patch.info["baseline_offset"] = base_y
         return patch
@@ -1476,6 +1502,8 @@ class HandwritingRenderer:
             "PDF",
             resolution=float(self.dpi),
             save_all=True,
-            append_images=other_pages
+            append_images=other_pages,
+            quality=100,
+            subsampling=0,
         )
         return output_path
